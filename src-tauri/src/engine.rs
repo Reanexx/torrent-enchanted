@@ -2214,7 +2214,7 @@ mod tests {
         let bytes = |seed: u32, len: u32| -> Vec<u8> {
             (0..len).map(|i| (i.wrapping_mul(2654435761).wrapping_add(seed) >> 13) as u8).collect()
         };
-        let files = [("a.bin", bytes(1, 6_000_000)), ("b.mkv", bytes(2, 9_000_001)), ("c.bin", bytes(3, 3_000_000))];
+        let files = [("a.bin", bytes(1, 3_000_000)), ("b.mkv", bytes(2, 30_000_001)), ("c.bin", bytes(3, 6_000_000))];
         for (name, data) in &files {
             std::fs::write(dirs("web/show").join(name), data).unwrap();
         }
@@ -2232,7 +2232,7 @@ mod tests {
         std::fs::write(dirs("show.torrent"), torrent).unwrap();
 
         std::fs::create_dir_all(dirs("e")).unwrap();
-        let state = r#"{"settings":{"port":0,"down_limit":3000000,"add_paused":true}}"#;
+        let state = r#"{"settings":{"port":0,"down_limit":6000000,"add_paused":true}}"#;
         std::fs::write(dirs("e").join("state.json"), state).unwrap();
         let e = Engine::start(dirs("e"), dirs("out")).await.unwrap();
         let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
@@ -2244,8 +2244,9 @@ mod tests {
         let (a, b, c) = (index("a.bin"), index("b.mkv"), index("c.bin"));
         assert!(e.watch(&id, b).await.unwrap_err().to_string().contains("resume"));
         assert!(e.watch(&id, a).await.is_err());
-        e.set_file_priority(&id, c, 1).unwrap();
-        e.set_file_priority(&id, a, -1).unwrap();
+        e.set_file_priority(&id, a, 1).unwrap();
+        // Right after the watched end of b: reading on there must not pull this one in early.
+        e.set_file_priority(&id, c, -1).unwrap();
         assert!(!e.set_shutdown(true));
         e.resume(&id).await.unwrap();
 
@@ -2253,19 +2254,22 @@ mod tests {
         let list = std::fs::read_to_string(e.watch(&id, b).await.unwrap()).unwrap();
         let url: Url = list.lines().last().unwrap().parse().unwrap();
         let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", url.port().unwrap())).await.unwrap();
-        let ask = format!("GET {} HTTP/1.1\r\nHost: x\r\nRange: bytes=8900000-\r\nConnection: close\r\n\r\n", url.path());
+        let ask = format!("GET {} HTTP/1.1\r\nHost: x\r\nRange: bytes=29900000-\r\nConnection: close\r\n\r\n", url.path());
         socket.write_all(ask.as_bytes()).await.unwrap();
         let mut got = vec![];
         tokio::time::timeout(Duration::from_secs(20), socket.read_to_end(&mut got)).await.unwrap().unwrap();
         assert!(got.starts_with(b"HTTP/1.1 206"));
-        assert!(got.ends_with(&files[1].1[8_900_000..]));
+        assert!(got.ends_with(&files[1].1[29_900_000..]));
         let done = |i: usize| e.details(&id).unwrap().files.iter().find(|f| f.index == i).unwrap().done;
-        assert!(done(b) < 9_000_001, "the end came before the rest");
+        assert!(done(b) < 30_000_001, "the end came before the rest");
 
-        while done(c) < 3_000_000 {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        // As long as b has more left than three connections ask for at once, c has to wait. It
+        // may only have the piece it shares with the end of b.
+        while done(b) < 17_000_000 {
+            assert!(done(c) < 1 << 18, "the low file waits for the others");
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(done(a) < 3_000_000, "the high file finishes long before the low one");
+        assert_eq!(done(a), 3_000_000, "the high file finishes long before the others");
         wait_for(&e, &id, "seeding").await;
         for (name, data) in &files {
             assert!(std::fs::read(dirs("out").join("show").join(name)).unwrap() == *data, "{name}");

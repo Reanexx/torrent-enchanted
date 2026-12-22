@@ -45,7 +45,7 @@ jobs:
         run: |
           mkdir packages
           cd src-tauri/target/release
-          find bundle -type f \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) \
+          find bundle -type f -name 'Torrent*' \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) \
             -exec cp {} "$GITHUB_WORKSPACE/packages/" \;
           if [ "$RUNNER_OS" = Windows ]; then
             app="$GITHUB_WORKSPACE/portable/Torrent Enchanted"
@@ -65,7 +65,7 @@ jobs:
           "./Torrent Enchanted.exe" &
           sleep 25
           kill -0 $!
-          ls data data/webview
+          ls data/session data/webview # the engine started, and all of it stays in this folder
           kill $!
       - name: Do the installed app and the AppImage start?
         if: runner.os == 'Linux'
@@ -74,6 +74,7 @@ jobs:
           sudo apt-get install -y ./packages/*.deb
           cat /usr/share/applications/*orrent*nchanted*.desktop
           start() {
+            rm -rf ~/.local/share/app.torrentenchanted.rust
             dbus-run-session -- xvfb-run -a -s "-screen 0 1280x850x24" bash -c '
               shot=$1; shift
               "$@" & app=$!
@@ -81,6 +82,7 @@ jobs:
               kill -0 $app || exit 1
               import -window root "$shot"
               kill $app' _ "$@"
+            test -d ~/.local/share/app.torrentenchanted.rust/session # the engine started
           }
           start shots/deb.png torrent-enchanted
           chmod +x packages/*.AppImage

@@ -270,7 +270,9 @@ fn start_engine(handle: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let path = handle.path();
         let data = platform::portable_data().map_or_else(|| path.app_data_dir(), Ok);
-        let engine = match (data, path.download_dir()) {
+        // Some Linux systems don't say where downloads go.
+        let downloads = path.download_dir().or_else(|_| path.home_dir().map(|h| h.join("Downloads")));
+        let engine = match (data, downloads) {
             (Ok(data), Ok(downloads)) => Engine::start(data, downloads.join("Torrents"))
                 .await
                 .map_err(text),

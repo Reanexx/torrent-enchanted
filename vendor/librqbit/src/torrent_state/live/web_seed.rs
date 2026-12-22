@@ -164,7 +164,7 @@ impl TorrentStateLive {
         Ok(())
     }
 
-    /// The next piece this torrent wants, plus wanted pieces right after it.
+    /// The next piece this torrent wants, plus wanted pieces of the same priority right after it.
     fn reserve_for_web_seed(&self, owner: SocketAddr) -> crate::Result<Vec<ValidPieceIndex>> {
         let mut g = self.lock_write("web seed reserve");
         let availability = self.piece_availability.read();
@@ -190,8 +190,10 @@ impl TorrentStateLive {
         };
         let mut run = vec![first];
         let mut bytes = self.lengths.piece_length(first) as u64;
+        let rank = |p: ValidPieceIndex| ranks.get(p.get() as usize);
         while bytes < REQUEST_BYTES
             && let Some(next) = self.lengths.validate_piece_index(run[run.len() - 1].get() + 1)
+            && rank(next) == rank(first)
             && pieces.try_reserve(next, owner)
         {
             bytes += self.lengths.piece_length(next) as u64;
