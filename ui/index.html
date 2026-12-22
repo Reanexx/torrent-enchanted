@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Torrent Enchanted</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="titlebar" data-tauri-drag-region>
+  <button class="icon-plain" id="toggle-side" data-title="Toggle sidebar" data-icon="sidebar"></button>
+  <nav id="menubar">
+    <button data-menu="file" data-t>File</button><button data-menu="torrent" data-t>Torrent</button><button data-menu="view" data-t>View</button><button data-menu="help" data-t>Help</button>
+  </nav>
+  <div class="window-buttons">
+    <button id="win-min" data-title="Minimize" data-icon="min"></button><button id="win-max" data-title="Maximize" data-icon="max"></button><button id="win-close" data-title="Close" data-icon="x"></button>
+  </div>
+</header>
+
+<aside class="side">
+  <div class="brand"><img src="logo.svg" alt="" width="28" height="28"><b>Torrent <span>Enchanted</span></b></div>
+  <h2 data-t>Library</h2>
+  <nav id="library"></nav>
+  <h2 data-t>Labels</h2>
+  <nav id="labels"></nav>
+  <button class="nav" id="open-settings"><i data-icon="gear"></i><span data-t>Settings</span></button>
+  <div class="connection"><i class="dot" id="conn-dot"></i><span id="conn-text"></span><small id="conn-dht"></small></div>
+</aside>
+
+<main>
+  <div class="head">
+    <div><h1 id="title"></h1><p id="subtitle"></p></div>
+    <button class="tool big" id="add-link" data-title="Add magnet link" data-icon="link"></button>
+    <button class="primary" id="add"><i data-icon="plus"></i><span data-t>Add torrent</span></button>
+  </div>
+  <div class="tools">
+    <label class="search"><i data-icon="search"></i><input id="search" type="text" data-ph="Search torrents" spellcheck="false"><kbd>Ctrl F</kbd></label>
+    <button class="tool" id="resume" data-title="Resume" data-icon="play"></button>
+    <button class="tool" id="pause" data-title="Pause" data-icon="pause"></button>
+    <button class="tool" id="remove" data-title="Remove" data-icon="trash"></button>
+    <button class="tool sort" id="sort"><i data-icon="sort"></i><span data-t>Sort</span></button>
+  </div>
+
+  <section class="table" id="table" role="grid" aria-multiselectable="true" tabindex="0">
+    <div class="row thead" role="row">
+      <button data-sort="name" role="columnheader"><span data-t>Name</span><i data-icon="chevron"></i></button>
+      <button data-sort="size" role="columnheader"><span data-t>Size</span><i data-icon="chevron"></i></button>
+      <button data-sort="progress" role="columnheader"><span data-t>Status / Progress</span><i data-icon="chevron"></i></button>
+      <button data-sort="down" role="columnheader"><i data-icon="down"></i><span data-t>Download</span><i data-icon="chevron"></i></button>
+      <button data-sort="up" role="columnheader"><i data-icon="up"></i><span data-t>Upload</span><i data-icon="chevron"></i></button>
+      <button data-sort="eta" role="columnheader"><span data-t>ETA</span><i data-icon="chevron"></i></button>
+      <button data-sort="seeds" role="columnheader"><span data-t>Seeds / Peers</span><i data-icon="chevron"></i></button>
+    </div>
+    <div id="rows" role="rowgroup"></div>
+    <div class="empty" id="empty" hidden><b></b><p></p></div>
+  </section>
+
+  <section class="details" id="details" hidden>
+    <div class="d-head">
+      <span class="tile on" data-icon="file"></span>
+      <div class="names"><b id="d-name"></b><small id="d-file"></small></div>
+      <span class="chip" id="d-chip"></span>
+      <button class="tool small" id="d-more" data-title="More" data-icon="more"></button>
+    </div>
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <div class="d-body" id="d-overview">
+      <dl id="stats"></dl>
+      <div class="activity">
+        <p><b data-t>Download activity</b><small data-t>Last 60 seconds</small></p>
+        <div class="chart" id="chart"><svg preserveAspectRatio="none" viewBox="0 0 100 100" aria-hidden="true">
+          <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b7a5ff" stop-opacity=".42"/><stop offset="1" stop-color="#b7a5ff" stop-opacity="0"/></linearGradient></defs>
+          <path class="grid" d="M0 4H100M0 50H100M0 100H100"/><path class="area" fill="url(#fade)"/><path class="line"/></svg><i></i></div>
+        <p><small data-t>60s ago</small><small data-t>Now</small></p>
+      </div>
+    </div>
+    <div class="d-body list" id="d-list" hidden></div>
+  </section>
+  <div class="spacer"></div>
+
+  <footer>
+    <button id="save-to"><i data-icon="file"></i><span></span></button>
+    <button id="f-update" class="f-note" hidden></button>
+    <button id="f-off" class="f-note warn" hidden></button>
+    <span id="f-schedule" hidden data-t>Scheduled limits on</span>
+    <span class="f-down"><i data-icon="download"></i><b id="f-down"></b></span>
+    <span class="f-up"><i data-icon="upload"></i><b id="f-up"></b></span>
+    <span id="f-free"></span>
+  </footer>
+</main>
+
+<section id="settings" class="settings" hidden tabindex="-1">
+  <nav class="s-nav" id="s-nav-wrap"><h4 data-t>Settings</h4><div id="s-nav"></div><button class="nav back" id="s-back" type="button"><span data-t>← Back to torrents</span></button></nav>
+  <div class="s-body" id="s-body"></div>
+  <aside class="s-side">
+    <h4 data-t>Right now</h4>
+    <div id="s-live"></div>
+    <div id="s-notes"></div>
+    <div class="s-foot"><button class="tool text" id="s-reset" type="button" data-t>Reset section</button><button class="primary" id="s-save" type="button" data-t>Save</button></div>
+  </aside>
+</section>
+
+<dialog id="dlg-add"><form method="dialog">
+  <h3 data-t>Add torrent</h3>
+  <label><span data-t>Magnet links or torrent files, one per line</span><textarea id="a-source" rows="3" spellcheck="false" placeholder="magnet:?xt=urn:btih:…"></textarea></label>
+  <button type="button" class="tool text" id="a-browse" data-t>Choose files…</button>
+  <label><span data-t>Save to</span><span class="pair"><input id="a-dir" spellcheck="false"><button type="button" class="tool text" data-pick="a-dir" data-t>Browse…</button></span></label>
+  <label><span data-t>Label</span><input id="a-label" maxlength="40"></label>
+  <div class="choices" data-for="a-label"></div>
+  <p class="problem" id="a-problem" role="alert"></p>
+  <menu><button class="tool text" value="cancel" formnovalidate data-t>Cancel</button><button class="primary" id="a-ok" type="button" data-t>Add</button></menu>
+</form></dialog>
+
+<dialog id="dlg-label"><form method="dialog">
+  <h3 data-t>Set label</h3>
+  <label><span data-t>Label</span><input id="l-label" maxlength="40"></label>
+  <div class="choices" data-for="l-label"></div>
+  <menu><button class="tool text" type="button" data-close data-t>Cancel</button><button class="primary" value="ok" data-t>Save</button></menu>
+</form></dialog>
+
+<dialog id="dlg-ask"><form method="dialog">
+  <h3 id="q-title"></h3><p id="q-text"></p>
+  <label class="check" id="q-check"><input type="checkbox" id="q-files"><span data-t>Also delete the downloaded files. This can't be undone.</span></label>
+  <menu><button class="tool text" type="button" data-close data-t>Cancel</button><button class="primary" value="ok" id="q-ok"></button></menu>
+</form></dialog>
+
+<dialog id="dlg-off"><form method="dialog">
+  <h3 data-t>The PC turns off in a minute</h3>
+  <p data-t>Your downloads are done. Save your work, or keep the PC on.</p>
+  <menu><button class="primary" value="ok" data-t>Keep it on</button></menu>
+</form></dialog>
+
+<dialog id="dlg-options"><form method="dialog">
+  <h3 data-t>Torrent options</h3>
+  <p id="o-name"></p>
+  <label><span data-t>Priority</span><select id="o-priority"><option value="1" data-t>High</option><option value="0" data-t>Normal</option><option value="-1" data-t>Low</option></select></label>
+  <div class="two">
+    <label><span data-t>Download limit (MB/s)</span><input id="o-down" type="number" min="0" max="4000" step="any"></label>
+    <label><span data-t>Upload limit (MB/s)</span><input id="o-up" type="number" min="0" max="4000" step="any"></label>
+  </div>
+  <p class="hint" data-t>0 means only the overall limit applies.</p>
+  <label class="check"><input type="checkbox" id="o-auto"><span data-t>Start when the app opens</span></label>
+  <menu><button class="tool text" type="button" data-close data-t>Cancel</button><button class="primary" value="ok" data-t>Save</button></menu>
+</form></dialog>
+
+<div id="toast" role="alert" hidden></div>
+</body>
+</html>

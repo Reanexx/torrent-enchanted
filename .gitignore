@@ -1,0 +1,7 @@
+node_modules/
+target/
+src-tauri/gen/
+release/
+.claude/
+# Holds this PC's own build folder.
+.cargo/

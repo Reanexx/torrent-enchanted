@@ -1,0 +1,50 @@
+[package]
+name = "torrent-enchanted"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/Reanexx/torrent-enchanted"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+librqbit = { version = "9.1.0", features = ["disable-upload"] }
+librqbit-core = "9.1.0"
+quick-xml = "0.42"
+rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "net", "io-util"] }
+tokio-util = { version = "0.7", features = ["io"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock",
+  "Win32_Storage_FileSystem",
+  "Win32_System_SystemInformation",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+
+# Our copies: see README.md for what they add.
+[patch.crates-io]
+librqbit = { path = "../vendor/librqbit" }
+librqbit-tracker-comms = { path = "../vendor/tracker-comms" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = true
+
+# Hashing and the wire protocol are unusably slow unoptimised.
+[profile.dev.package."*"]
+opt-level = 3

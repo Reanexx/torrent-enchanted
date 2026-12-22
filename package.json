@@ -1,0 +1,12 @@
+{
+  "name": "torrent-enchanted",
+  "private": true,
+  "version": "0.2.0",
+  "scripts": {
+    "preview": "node dev/serve.js",
+    "dev": "tauri dev",
+    "test": "node --test dev/format.test.js && cargo test --manifest-path src-tauri/Cargo.toml",
+    "build": "tauri build"
+  },
+  "devDependencies": { "@tauri-apps/cli": "^2" }
+}
