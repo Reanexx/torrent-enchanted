@@ -24,7 +24,10 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 use url::Url;
 
-use crate::feed::{self, Feed};
+use crate::{
+    feed::{self, Feed},
+    platform::{self, time_of_day},
+};
 
 /// Error text the UI recognises: it asks the user, then retries with `use_existing`.
 pub const EXISTS: &str = "files already exist";
@@ -313,7 +316,7 @@ pub enum Shutdown {
     #[default]
     Off,
     Armed,
-    /// Windows is counting down.
+    /// The PC is counting down.
     Counting,
 }
 
@@ -572,17 +575,6 @@ fn bps(v: u32) -> Option<NonZeroU32> {
     NonZeroU32::new(v).map(|v| v.max(NonZeroU32::new(MIN_LIMIT).unwrap()))
 }
 
-/// Minutes after midnight, local time.
-fn time_of_day() -> u16 {
-    // SAFETY: only fills the struct it's given, which is valid as zeros.
-    let t = unsafe {
-        let mut t = std::mem::zeroed();
-        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
-        t
-    };
-    t.wHour * 60 + t.wMinute
-}
-
 /// Whether the scheduled limits count at this time. The same time twice is the whole day.
 fn scheduled(s: &Settings, time: u16) -> bool {
     let (from, to) = (s.schedule_from, s.schedule_to);
@@ -688,20 +680,7 @@ fn is_magnet(source: &str) -> bool {
 
 /// Free bytes on the drive that holds `path`, which may not exist yet.
 fn free_space(path: &Path) -> Option<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    let dir = path.ancestors().find(|p| p.is_dir())?;
-    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
-    let mut free = 0u64;
-    // SAFETY: `wide` is NUL-terminated and outlives the call; the null out-pointers are optional.
-    let ok = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            wide.as_ptr(),
-            &mut free,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    (ok != 0).then_some(free)
+    platform::free_space(path.ancestors().find(|p| p.is_dir())?)
 }
 
 fn load_state(file: &Path) -> Result<Saved> {
@@ -1497,7 +1476,7 @@ impl Engine {
         Ok(list)
     }
 
-    /// Returns true when Windows was already counting down and has to be told to stop.
+    /// Returns true when the PC was already counting down and has to be told to stop.
     pub fn set_shutdown(&self, on: bool) -> bool {
         let mut state = self.lock();
         let counting = state.shutdown == Shutdown::Counting;
@@ -1898,7 +1877,7 @@ async fn open_session(data_dir: &Path, settings: &Settings, online: bool) -> Res
         .filter_map(|l| url::Url::parse(l.trim()).ok())
         .collect();
     let disk = crate::disk::Counting(FilesystemStorageFactory::default());
-    // No piece cache on top: Windows keeps fresh writes in memory anyway, and the engine's own
+    // No piece cache on top: the system keeps fresh writes in memory anyway, and the engine's own
     // cache corrupts pieces once more are in progress than fit (see many_seeds_at_once).
     let storage = disk.boxed();
     let mut error = None;

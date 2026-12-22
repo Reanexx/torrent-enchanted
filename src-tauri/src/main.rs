@@ -4,12 +4,11 @@ mod disk;
 mod engine;
 mod feed;
 mod natpmp;
+mod platform;
 mod watch;
 
 use std::{
-    os::windows::process::CommandExt,
     path::PathBuf,
-    process::Command,
     sync::{Arc, Mutex, OnceLock},
 };
 
@@ -41,9 +40,15 @@ impl App {
     }
 
     fn open(&self, args: impl IntoIterator<Item = String>) {
-        let wanted = args.into_iter().skip(1).filter(|a| {
-            let a = a.to_lowercase();
-            a.starts_with("magnet:") || a.ends_with(".torrent")
+        let wanted = args.into_iter().skip(1).filter_map(|a| {
+            // Linux hands files over as file:// addresses.
+            let file = url::Url::parse(&a).ok().filter(|u| u.scheme() == "file");
+            let a = match file.and_then(|u| u.to_file_path().ok()) {
+                Some(path) => path.to_str()?.to_owned(),
+                None => a,
+            };
+            let low = a.to_lowercase();
+            (low.starts_with("magnet:") || low.ends_with(".torrent")).then_some(a)
         });
         self.opened.lock().unwrap().extend(wanted);
     }
@@ -116,7 +121,7 @@ fn magnet(app: State<App>, id: String) -> Res<String> {
     app.engine()?.magnet(&id).map_err(text)
 }
 
-/// Show a torrent's files in Explorer, or the download folder when no id is given.
+/// Show a torrent's files in the file manager, or the download folder when no id is given.
 #[tauri::command(async)]
 fn show_files(app: State<App>, id: Option<String>) -> Res<()> {
     let engine = app.engine()?;
@@ -124,15 +129,11 @@ fn show_files(app: State<App>, id: Option<String>) -> Res<()> {
         Some(id) => engine.location(&id).map_err(text)?,
         None => engine.settings().save_dir,
     };
-    let mut explorer = Command::new("explorer.exe");
     if path.is_file() {
-        // Windows file names can't contain quotes, so this can't be broken out of.
-        explorer.raw_arg(format!("/select,\"{}\"", path.display()));
-    } else {
-        std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-        explorer.arg(path);
+        return platform::reveal(&path);
     }
-    explorer.spawn().map(|_| ()).map_err(|e| e.to_string())
+    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    platform::open(path)
 }
 
 #[tauri::command(async)]
@@ -144,30 +145,9 @@ fn settings(app: State<App>) -> Res<Settings> {
 fn set_settings(app: State<App>, settings: Settings) -> Res<()> {
     let engine = app.engine()?;
     if settings.start_with_windows != engine.settings().start_with_windows {
-        start_with_windows(settings.start_with_windows)?;
+        platform::start_at_login(settings.start_with_windows)?;
     }
     engine.set_settings(settings).map_err(text)
-}
-
-/// The user's own Run key: no admin rights, and only for this Windows account.
-fn start_with_windows(on: bool) -> Res<()> {
-    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-    let mut reg = Command::new("reg.exe");
-    reg.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    if on {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        reg.args(["add", key, "/v", "Torrent Enchanted", "/t", "REG_SZ", "/f", "/d"])
-            .arg(format!("\"{}\"", exe.display()));
-    } else {
-        reg.args(["delete", key, "/v", "Torrent Enchanted", "/f"]);
-    }
-    let out = reg.output().map_err(|e| e.to_string())?;
-    // Deleting a value that isn't there is fine.
-    if out.status.success() || !on {
-        Ok(())
-    } else {
-        Err("can't change the Windows startup list".into())
-    }
 }
 
 #[tauri::command]
@@ -198,23 +178,15 @@ fn set_file_priority(app: State<App>, id: String, file: usize, priority: i8) -> 
 #[tauri::command]
 async fn watch(app: State<'_, App>, id: String, file: usize) -> Res<()> {
     let path = app.engine()?.watch(&id, file).await.map_err(text)?;
-    // Explorer opens it with the user's own player.
-    let run = Command::new("explorer.exe").arg(path).spawn();
-    run.map(|_| ()).map_err(|e| e.to_string())
+    platform::open(path)
 }
 
 #[tauri::command(async)]
 fn set_shutdown(app: State<App>, on: bool) -> Res<()> {
     if app.engine()?.set_shutdown(on) {
-        shutdown_exe(&["/a"])?;
+        platform::cancel_shut_down()?;
     }
     Ok(())
-}
-
-fn shutdown_exe(args: &[&str]) -> Res<()> {
-    let mut c = Command::new("shutdown.exe");
-    c.args(args).creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -224,9 +196,7 @@ async fn check_update(app: State<'_, App>) -> Res<Option<String>> {
 
 #[tauri::command(async)]
 fn open_download_page() -> Res<()> {
-    let page = "https://github.com/Reanexx/torrent-enchanted/releases/latest";
-    let run = Command::new("explorer.exe").arg(page).spawn();
-    run.map(|_| ()).map_err(|e| e.to_string())
+    platform::open("https://github.com/Reanexx/torrent-enchanted/releases/latest")
 }
 
 #[tauri::command]
@@ -250,7 +220,7 @@ fn on_event(handle: &AppHandle, event: Event) {
         Event::ShutDown => {
             // A minute to change your mind: the app shows a Cancel button.
             let note = "Torrent Enchanted: the downloads are done.";
-            if let Err(e) = shutdown_exe(&["/s", "/t", "60", "/c", note]) {
+            if let Err(e) = platform::shut_down(note) {
                 eprintln!("can't shut down: {e}");
             }
             return show_window(handle);
@@ -299,7 +269,8 @@ fn restart(handle: AppHandle) {
 fn start_engine(handle: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let path = handle.path();
-        let engine = match (path.app_data_dir(), path.download_dir()) {
+        let data = platform::portable_data().map_or_else(|| path.app_data_dir(), Ok);
+        let engine = match (data, path.download_dir()) {
             (Ok(data), Ok(downloads)) => Engine::start(data, downloads.join("Torrents"))
                 .await
                 .map_err(text),
@@ -314,6 +285,11 @@ fn start_engine(handle: AppHandle) {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if let Some(data) = platform::portable_data() {
+        // SAFETY: no other thread runs yet.
+        unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data.join("webview")) };
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|handle, args, _| {
             handle.state::<App>().open(args);

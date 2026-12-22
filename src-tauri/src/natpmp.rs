@@ -13,19 +13,6 @@ use tokio::net::UdpSocket;
 pub static OPEN_PORT: AtomicU16 = AtomicU16::new(0);
 const LIFETIME: u32 = 3600;
 
-fn gateway() -> Option<Ipv4Addr> {
-    // SAFETY: the row is plain numbers, valid as zeros, and outlives the call.
-    let row = unsafe {
-        let mut row = std::mem::zeroed();
-        let to = u32::from_ne_bytes([1, 1, 1, 1]); // any internet address; nothing is sent to it
-        if windows_sys::Win32::NetworkManagement::IpHelper::GetBestRoute(to, 0, &mut row) != 0 {
-            return None;
-        }
-        row
-    };
-    Some(Ipv4Addr::from(row.dwForwardNextHop.to_ne_bytes())).filter(|ip| ip.is_private())
-}
-
 fn request(tcp: bool, port: u16) -> [u8; 12] {
     let mut r = [0; 12];
     r[1] = if tcp { 2 } else { 1 };
@@ -47,7 +34,7 @@ fn answer(request: &[u8; 12], a: &[u8]) -> Result<u16> {
 }
 
 async fn open(port: u16) -> Result<u16> {
-    let router = gateway().context("no router found")?;
+    let router = crate::platform::gateway().filter(Ipv4Addr::is_private).context("no router found")?;
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
     socket.connect((router, 5351)).await?;
     let mut outside = 0;

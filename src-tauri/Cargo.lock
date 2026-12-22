@@ -5370,6 +5370,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
+ "libc",
  "librqbit",
  "librqbit-core",
  "quick-xml 0.42.0",

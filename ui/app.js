@@ -364,7 +364,7 @@ async function refresh(fromTimer = false) {
     if (s.disk_full && !ui.diskFull) toast(t("The disk is almost full, so downloads are paused. Free some space, then resume them."));
     ui.diskFull = s.disk_full;
     put($("f-free"), s.free == null ? "" : t("Free space: {n}", size(s.free)));
-    put($("save-to").lastElementChild, t("Save to: {n}", s.save_dir.split("\\").slice(-2).join(" / ")));
+    put($("save-to").lastElementChild, t("Save to: {n}", s.save_dir.split(/[\\/]/).slice(-2).join(" / ")));
     $("save-to").title = s.save_dir;
     $("f-schedule").hidden = !s.scheduled;
     $("f-off").hidden = s.shutdown === "off";

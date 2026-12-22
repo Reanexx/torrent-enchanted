@@ -1,8 +1,21 @@
 # Torrent Enchanted
 
-A fast, quiet torrent app for Windows, written in Rust: a [Tauri](https://tauri.app) window around the [librqbit](https://github.com/ikatson/rqbit) engine. No ads, no account, no tracking.
+A fast, quiet torrent app for Windows and Linux, written in Rust: a [Tauri](https://tauri.app) window around the [librqbit](https://github.com/ikatson/rqbit) engine. No ads, no account, no tracking.
 
-**[Download the installer](https://github.com/Reanexx/torrent-enchanted/releases/latest)** (Windows 10 and 11). It isn't code-signed, so Windows SmartScreen warns the first time.
+**[Download](https://github.com/Reanexx/torrent-enchanted/releases/latest)**
+
+| File | For |
+|---|---|
+| `x64-setup.exe` | Windows 10 and 11. The usual choice, no admin rights needed |
+| `windows-x64-portable.zip` | Windows without installing: unzip and run. Settings stay in its own folder |
+| `x64_en-US.msi` | Windows, for all users of the PC |
+| `amd64.AppImage` | Any recent Linux, without installing: make it executable and run |
+| `amd64.deb` | Debian, Ubuntu, Mint |
+| `x86_64.rpm` | Fedora, openSUSE |
+
+The files with `arm64` or `aarch64` in the name are for ARM computers. Nothing is code-signed, so Windows SmartScreen warns the first time.
+
+The portable app needs Microsoft's WebView2, which Windows 11 and up-to-date Windows 10 already have. It doesn't open magnet links from the browser on its own, and it can't run at the same time as the installed app.
 
 ## What it does
 
@@ -13,21 +26,23 @@ A fast, quiet torrent app for Windows, written in Rust: a [Tauri](https://tauri.
 - Speed limits, also by time of day
 - RSS feeds with word filters, a watched folder, a folder per label
 - Status of every tracker, live diagnostics and likely causes of low speed
-- System tray, Windows notifications, turning the PC off when done
+- System tray, notifications, turning the PC off when done
 
 The app contacts GitHub once at start to see if there's a newer version. You can turn that off in Settings.
 
 ## Build it yourself
 
-You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and the [Tauri requirements for Windows](https://tauri.app/start/prerequisites/#windows).
+You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and the [Tauri requirements](https://tauri.app/start/prerequisites/) for your system.
 
 ```powershell
 npm install
 npm run dev       # the real app
 npm run preview   # UI only with fake torrents, http://localhost:5178 (?stress, ?empty, ?live, ?off)
 npm test          # includes downloads between engines on your own PC; prints the speed
-npm run build     # app and installer
+npm run build     # app and packages for the system you're on
 ```
+
+GitHub Actions tests and builds every package (`.github/workflows/build.yml`). Pushing a tag like `v0.2.0` makes a draft release with them.
 
 Set `TE_ENCRYPTION=require` to run the download test over encrypted connections.
 
@@ -35,6 +50,7 @@ Set `TE_ENCRYPTION=require` to run the download test over encrypted connections.
 |---|---|
 | `src-tauri/src/engine.rs` | Torrents, settings, history, feeds, watched folder. No UI code. |
 | `src-tauri/src/main.rs` | Window, tray, notifications, commands the UI can call |
+| `src-tauri/src/platform.rs` | What Windows and Linux do differently |
 | `src-tauri/src/watch.rs` | Playing a file while it downloads |
 | `src-tauri/src/feed.rs` | Reading RSS and Atom |
 | `src-tauri/src/natpmp.rs` | Opening the port with NAT-PMP |
@@ -46,7 +62,7 @@ Set `TE_ENCRYPTION=require` to run the download test over encrypted connections.
 
 Bug reports and pull requests are welcome. Please run `npm test` first, and check UI changes with `npm run preview` and `?stress`, which has very long names and numbers.
 
-Known gaps: no BitTorrent v2-only torrents, no control from a phone yet, Windows only.
+Known gaps: no BitTorrent v2-only torrents, no control from a phone, no macOS version.
 
 ## License
 

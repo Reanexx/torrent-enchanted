@@ -1,0 +1,115 @@
+# Tests and packages the app. A pushed tag like v0.2.0 also makes a draft release with the packages.
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x64 }
+          - { os: windows-11-arm, name: windows-arm64 }
+          - { os: ubuntu-22.04, name: linux-x64 }
+          - { os: ubuntu-22.04-arm, name: linux-arm64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev \
+            rpm xdg-utils xvfb imagemagick dbus-x11
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Collect the packages
+        run: |
+          mkdir packages
+          cd src-tauri/target/release
+          find bundle -type f \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) \
+            -exec cp {} "$GITHUB_WORKSPACE/packages/" \;
+          if [ "$RUNNER_OS" = Windows ]; then
+            app="$GITHUB_WORKSPACE/portable/Torrent Enchanted"
+            mkdir -p "$app"
+            cp torrent-enchanted.exe "$app/Torrent Enchanted.exe"
+            cp "$GITHUB_WORKSPACE/LICENSE" "$app/LICENSE.txt"
+            echo "Portable: settings and torrents are kept in the data folder here. Without this file the app uses your Windows account's own folder." > "$app/portable.txt"
+            version=$(node -p "require('$(cygpath -m "$GITHUB_WORKSPACE")/package.json').version")
+            cd "$GITHUB_WORKSPACE/portable"
+            7z a "../packages/Torrent Enchanted_${version}_${{ matrix.name }}-portable.zip" "Torrent Enchanted"
+          fi
+          ls -l "$GITHUB_WORKSPACE/packages"
+      - name: Does the portable app start?
+        if: runner.os == 'Windows'
+        run: |
+          cd "portable/Torrent Enchanted"
+          "./Torrent Enchanted.exe" &
+          sleep 25
+          kill -0 $!
+          ls data data/webview
+          kill $!
+      - name: Do the installed app and the AppImage start?
+        if: runner.os == 'Linux'
+        run: |
+          mkdir shots
+          sudo apt-get install -y ./packages/*.deb
+          cat /usr/share/applications/*orrent*nchanted*.desktop
+          start() {
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1280x850x24" bash -c '
+              shot=$1; shift
+              "$@" & app=$!
+              sleep 25
+              kill -0 $app || exit 1
+              import -window root "$shot"
+              kill $app' _ "$@"
+          }
+          start shots/deb.png torrent-enchanted
+          chmod +x packages/*.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 start shots/appimage.png packages/*.AppImage
+      - uses: actions/upload-artifact@v7
+        if: always() && runner.os == 'Linux'
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: shots
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.name }}
+          path: packages
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: packages
+      - name: Make a draft release
+        run: gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag --generate-notes --title "Torrent Enchanted ${GITHUB_REF_NAME#v}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

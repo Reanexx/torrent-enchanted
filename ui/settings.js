@@ -40,17 +40,17 @@ export const SECTIONS = [
     ["Interface", [
       seg("units", "Speed units", "1 MB/s is 8 Mbps. Internet plans are sold in Mbps.", [["both", "Both"], ["bytes", "MB/s"], ["bits", "Mbps"]]),
       toggle("confirm_remove", "Ask before removing", "Removing never deletes files unless you tick the box."),
-      toggle("notify", "Windows notifications", "When a download finishes, or a feed or the watched folder adds one."),
+      toggle("notify", "Notifications", "When a download finishes, or a feed or the watched folder adds one."),
       toggle("close_to_tray", "Keep running when closed", "The close button hides the window next to the clock. Exit from the File menu or the icon there."),
       toggle("check_updates", "Check for new versions", "Asks GitHub when the app opens. Nothing is downloaded on its own."),
-      toggle("start_with_windows", "Start with Windows", "Adds the app to your own Windows startup list. No admin rights needed."),
+      toggle("start_with_windows", "Start with the PC", "Adds the app to your own startup list. No admin rights needed."),
     ]],
   ]],
   ["profiles", "Speed & profiles", "Pick a starting point. You can still change any setting after.", []],
   ["connection", "Connection", "How the app reaches peers and lets them reach you.", [
     ["Listening", [
       num("port", "Incoming port", "Other peers connect to you on this port (TCP and UDP). 0 picks a new random port at every start.", { min: 0, max: 65535, restart: true, random: true }),
-      info("Port reachable from the internet", "Peers can only connect to you when your router and firewall let them in. Without incoming connections you only reach peers that accept connections, often far fewer. Open the port for TCP and UDP in your router, or turn on UPnP. Windows Firewall asks the first time; if you said no, allow the app in Windows Security.", (d) =>
+      info("Port reachable from the internet", "Peers can only connect to you when your router and firewall let them in. Without incoming connections you only reach peers that accept connections, often far fewer. Open the port for TCP and UDP in your router, or turn on UPnP. Your firewall has to allow the app too: Windows asks the first time, and if you said no, you can allow it in Windows Security.", (d) =>
         d.peers.incoming > 0 ? t("Yes: {n} incoming", d.peers.incoming) : t("No incoming connections yet")),
       toggle("upnp", "Automatic port mapping", "Asks your router to open the port, with UPnP and NAT-PMP.", true),
       toggle("ipv6", "Use IPv6 as well as IPv4", "More peers on networks that have IPv6. Turn off if your IPv6 is broken.", true),
