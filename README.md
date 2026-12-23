@@ -25,6 +25,7 @@ The portable app needs Microsoft's WebView2, which Windows 11 and up-to-date Win
 - Priority for torrents and for single files, download queue, seeding goals
 - Speed limits, also by time of day
 - RSS feeds with word filters, a watched folder, a folder per label
+- Virus scan with the antivirus on your PC (Microsoft Defender, or ClamAV on Linux), plus a look at risky files before anything is downloaded
 - Status of every tracker, live diagnostics and likely causes of low speed
 - System tray, notifications, turning the PC off when done
 - English, Chinese, Hindi, Spanish, Arabic, French and Turkish
@@ -69,6 +70,7 @@ GitHub Actions tests and builds every package (`.github/workflows/build.yml`). P
 
 | Where | What |
 |---|---|
+| `src-tauri/src/scan.rs` | Virus scans: runs the antivirus, checks names and first bytes. |
 | `src-tauri/src/engine.rs` | Torrents, settings, history, feeds, watched folder. No UI code. |
 | `src-tauri/src/main.rs` | Window, tray, notifications, commands the UI can call |
 | `src-tauri/src/platform.rs` | What Windows and Linux do differently |

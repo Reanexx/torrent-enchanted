@@ -1,5 +1,6 @@
 import { size, speed, rate, sizeOf, percent, duration, prettyName } from "./format.js";
 import { settingsPage } from "./settings.js";
+import { scanPage } from "./scan.js";
 import { t, setLanguage } from "./i18n.js";
 import { icon } from "./icons.js";
 
@@ -104,14 +105,14 @@ function visible() {
 function drawNav() {
   const create = (by, value, mark) => {
     const el = h("button", { className: "nav" }, mark, h("span"), h("small"));
-    el.onclick = () => { ui.filter = { by, value }; draw(true); };
+    el.onclick = () => { ui.filter = { by, value }; scan.close(); draw(true); };
     return el;
   };
   const fill = (el, by, value, name, count) => {
     put(el.children[1], name);
     el.children[1].title = name;
     put(el.children[2], String(count));
-    attr(el, "aria-current", ui.filter.by === by && ui.filter.value === value);
+    attr(el, "aria-current", !scan.isOpen() && ui.filter.by === by && ui.filter.value === value);
   };
   sync($("library"), GROUPS, (g) => g[0], ([id, , i]) => create("status", id, icon(i)), (el, [id, name]) => fill(el, "status", id, t(name), ui.rows.filter((r) => inGroup(r, id)).length));
   const all = labels();
@@ -373,6 +374,9 @@ async function refresh(fromTimer = false) {
       open($("dlg-off")).then((keep) => { if (keep) setShutdown(false); });
     } else if (s.shutdown === "off" && $("dlg-off").open) $("dlg-off").close();
     ui.shutdown = s.shutdown;
+    put($("scan-found"), s.found ? String(s.found) : s.scanning ? "…" : "");
+    attr($("scan-found"), "class", s.found ? "bad" : "");
+    scan.decide(s.ask);
     draw(listChanged);
     if (ui.details?.id === ui.current && ui.current) {
       if (fromTimer || chart.id !== ui.current) drawChart(ui.details.history);
@@ -505,6 +509,7 @@ function torrentMenu() {
     ["Show in Explorer", () => showFiles(one.id), { off: !one }],
     ["Copy magnet link", () => copyMagnet(one.id), { off: !one }],
     ["Set label…", () => askLabel(rows), { off: !rows.length }],
+    ["Scan for viruses", () => scan.scan(rows.map((r) => r.id)), { off: !rows.some((r) => r.done) }],
     null,
     ["Remove…", () => askRemove(rows), { off: !rows.length, hint: "Del" }],
   ];
@@ -602,6 +607,7 @@ function openAdd(source = "", pickFile = false) {
   if (pickFile) browse();
 }
 $("a-browse").onclick = browse;
+const askReuse = () => ask(t("Files already exist"), t("That folder already has files with the same names. Check them and continue from what matches? Parts that don't match are downloaded again over them."), t("Check and continue"));
 $("a-ok").onclick = async () => {
   const sources = $("a-source").value.split("\n").map((s) => s.trim()).filter(Boolean);
   if (!sources.length) return put($("a-problem"), t("Paste a magnet link or choose a file first."));
@@ -625,8 +631,38 @@ $("a-ok").onclick = async () => {
   if (added) { ui.current = added; ui.selected = new Set([added]); }
   await refresh();
   if (!clashes.length) return;
-  const reuse = await ask(t("Files already exist"), t("That folder already has files with the same names. Check them and continue from what matches? Parts that don't match are downloaded again over them."), t("Check and continue"));
-  if (reuse) act(async () => { for (const source of clashes) await call("add", { source, ...job, useExisting: true }); });
+  if (await askReuse()) act(async () => { for (const source of clashes) await call("add", { source, ...job, useExisting: true }); });
+};
+
+/** Shows what's in one torrent before anything is downloaded. */
+$("a-check").onclick = async () => {
+  const source = $("a-source").value.trim();
+  if (!source) return put($("a-problem"), t("Paste a magnet link or choose a file first."));
+  if (source.includes("\n")) return put($("a-problem"), t("Check one torrent at a time."));
+  const stale = () => !$("dlg-add").open || $("a-source").value.trim() !== source;
+  put($("a-problem"), "");
+  put($("a-check"), t("Checking…"));
+  $("a-check").disabled = true;
+  try {
+    const pick = await call("check_torrent", { source }).then((p) => (stale() ? null : scan.choose(p)));
+    if (!pick) return;
+    const job = { source, saveDir: $("a-dir").value.trim(), label: $("a-label").value.trim(), ...pick };
+    let id;
+    try { id = await call("add_checked", { ...job, useExisting: false }); } catch (e) {
+      if (e !== EXISTS) throw e;
+      if (!(await askReuse())) return;
+      id = await call("add_checked", { ...job, useExisting: true });
+    }
+    $("dlg-add").close();
+    ui.current = id;
+    ui.selected = new Set([id]);
+    await refresh();
+  } catch (e) {
+    if (!stale()) put($("a-problem"), problem(e));
+  } finally {
+    put($("a-check"), t("Check first"));
+    $("a-check").disabled = false;
+  }
 };
 
 async function askOptions(r) {
@@ -644,10 +680,11 @@ async function askOptions(r) {
 }
 
 const settings = settingsPage({ call, h, $, ask, toast, problem, setLanguage, refresh, still, onSaved: (s) => { ui.prefs = s; $("d-list").replaceChildren(); draw(); } });
+const scan = scanPage({ call, h, $, put, attr, sync, ask, open, toast, problem, refresh, isTorrent: find, pickFolder: () => dialog.open({ directory: true, defaultPath: ui.saveDir }), onToggle: () => { attr($("open-scan"), "aria-current", scan.isOpen()); draw(); } });
 
 // ---------- wiring ----------
 const buttons = {
-  "toggle-side": toggleSide, "open-settings": () => settings.open(), "save-to": () => showFiles(), add: () => openAdd(), "add-link": () => openAdd(),
+  "toggle-side": toggleSide, "open-settings": () => settings.open(), "open-scan": () => scan.show(), "save-to": () => showFiles(), add: () => openAdd(), "add-link": () => openAdd(),
   resume: () => each(chosen().filter(canResume), "resume"), pause: () => each(chosen().filter(canPause), "pause"), remove: () => askRemove(chosen()),
   "f-off": () => setShutdown(false), "f-update": () => act(() => call("open_download_page")),
   sort: () => toggleMenu($("sort"), sortItems(), "right"),
@@ -679,6 +716,7 @@ addEventListener("keydown", (e) => {
   const key = (e.ctrlKey ? "ctrl+" : "") + e.key.toLowerCase();
   if (["f5", "ctrl+r"].includes(key)) return e.preventDefault(); // an app has no page to reload
   if (document.querySelector("dialog[open]") || menuEl || settings.isOpen()) return;
+  if (scan.isOpen()) return key === "escape" ? scan.close() : undefined;
   const anywhere = { "ctrl+f": () => $("search").select(), "ctrl+o": () => openAdd("", true), "ctrl+b": toggleSide };
   const inList = { "ctrl+a": selectAll, delete: () => askRemove(chosen()), " ": togglePause, arrowdown: () => step(1), arrowup: () => step(-1) };
   const run = anywhere[key] ?? (e.target.matches("input, button") ? null : inList[key]);

@@ -31,10 +31,11 @@ test("likely causes of low speed", async () => {
   eq(causes({ ...d, active: 0 }, s)[0], "Nothing is downloading right now.");
 });
 test("every text is in every language", () => {
+  const all = texts();
   for (const [code] of LANGUAGES.slice(1)) {
     const words = JSON.parse(read(`ui/lang/${code}.json`));
-    eq([...texts()].filter((s) => !words[s]).join("\n"), "", code);
-    eq(Object.keys(words).filter((s) => !texts().has(s)).join("\n"), "", `${code}: not used any more`);
+    eq([...all].filter((s) => !words[s]).join("\n"), "", code);
+    eq(Object.keys(words).filter((s) => !all.has(s)).join("\n"), "", `${code}: not used any more`);
     for (const [en, said] of Object.entries(words)) eq(said.includes("{n}"), en.includes("{n}"), `${code}: ${en}`);
   }
 });

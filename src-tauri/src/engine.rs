@@ -3,7 +3,7 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     num::NonZeroU32,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, Weak, atomic::Ordering::Relaxed},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, Weak, atomic::{AtomicBool, Ordering::Relaxed}},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -27,7 +27,12 @@ use url::Url;
 use crate::{
     feed::{self, Feed},
     platform::{self, time_of_day},
+    scan::Report,
 };
+
+mod scans;
+pub use scans::{Ask, Preview, ScanState};
+use scans::{Looked, Pick, Scans};
 
 /// Error text the UI recognises: it asks the user, then retries with `use_existing`.
 pub const EXISTS: &str = "files already exist";
@@ -101,6 +106,8 @@ pub struct Settings {
     /// Labelled torrents go into a folder of their own inside `save_dir`.
     pub label_folders: bool,
     pub feeds: Vec<Feed>,
+    /// Look for viruses when a download finishes.
+    pub scan_finished: bool,
 }
 
 impl Default for Settings {
@@ -150,6 +157,7 @@ impl Default for Settings {
             watch_dir: String::new(),
             label_folders: false,
             feeds: vec![],
+            scan_finished: true,
         }
     }
 }
@@ -236,6 +244,9 @@ struct Meta {
     file_priority: BTreeMap<usize, i8>,
     /// From the magnet link; a .torrent file keeps its own.
     web_seeds: Vec<String>,
+    /// Files to offer once the risky ones, downloaded first, are scanned.
+    rest: Option<Vec<usize>>,
+    rest_scanned: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -277,6 +288,8 @@ struct Saved {
     pending: BTreeMap<String, Pending>,
     /// Feed address to the ids of items already dealt with.
     feeds_seen: HashMap<String, Vec<String>>,
+    /// Virus scans, newest first.
+    reports: Vec<Report>,
 }
 
 #[derive(Default)]
@@ -310,6 +323,7 @@ struct State {
     /// A download finished since shutting down was switched on.
     finished_one: bool,
     feeds: HashMap<String, FeedStatus>,
+    scans: Scans,
 }
 
 /// Turning the PC off when the downloads are done. Never saved: it's for this time only.
@@ -335,6 +349,10 @@ pub enum Event {
     Finished(String),
     Added(String),
     Failed(String),
+    /// Virus scans, by torrent or folder name: a virus, something odd, or risky files that are clean.
+    Threat(String),
+    Suspicious(String),
+    Scanned(String),
     ShutDown,
 }
 
@@ -367,6 +385,7 @@ fn avg(list: &VecDeque<u64>, n: usize) -> u64 {
 enum Action {
     Pause(String),
     Resume(String),
+    Scan(String),
     Tell(Event),
 }
 
@@ -504,6 +523,11 @@ pub struct Snapshot {
     pub shutdown: Shutdown,
     /// The scheduled limits are on right now.
     pub scheduled: bool,
+    /// A virus or the rest of a checked torrent: the user has to decide.
+    pub ask: Option<Ask>,
+    pub scanning: bool,
+    /// Found files the user hasn't decided about.
+    pub found: usize,
 }
 
 #[derive(Serialize)]
@@ -566,6 +590,8 @@ pub struct Engine {
     state: Mutex<State>,
     events: OnceLock<Box<dyn Fn(Event) + Send + Sync>>,
     player: tokio::sync::OnceCell<Url>,
+    scan_stop: AtomicBool,
+    looked: Mutex<Option<Looked>>,
 }
 
 fn now() -> u64 {
@@ -689,6 +715,8 @@ impl Engine {
             }),
             events: OnceLock::new(),
             player: Default::default(),
+            scan_stop: AtomicBool::new(false),
+            looked: Mutex::new(None),
         });
         let waiting: Vec<String> = engine
             .lock()
@@ -708,6 +736,7 @@ impl Engine {
                     let result = match &action {
                         Action::Pause(id) => engine.pause_now(id).await,
                         Action::Resume(id) => engine.resume_now(id).await,
+                        Action::Scan(id) => engine.scan(vec![id.clone()]),
                         Action::Tell(_) => Ok(()),
                     };
                     if let Action::Tell(event) = action {
@@ -762,6 +791,7 @@ impl Engine {
     }
 
     pub async fn stop(&self) {
+        self.stop_scan();
         {
             let mut state = self.lock();
             for (_, task) in state.lookups.drain() {
@@ -842,6 +872,13 @@ impl Engine {
                 meta.log("Download finished");
                 state.finished_one = true;
                 actions.push(Action::Tell(Event::Finished(live.file_name.clone())));
+                if meta.rest.is_some() {
+                    actions.push(Action::Pause(id.clone())); // not shared before it's scanned
+                }
+                if settings.scan_finished || meta.rest.is_some() {
+                    actions.push(Action::Scan(id.clone()));
+                    busy = true;
+                }
                 changed = true;
             }
             if status == "seeding" {
@@ -911,6 +948,7 @@ impl Engine {
             }
         }
 
+        busy |= state.scans.working;
         busy |= state.saved.pending.values().any(|p| !p.paused && p.error.is_none());
         if state.shutdown == Shutdown::Armed && state.finished_one && !busy && !state.disk_full {
             state.shutdown = Shutdown::Counting;
@@ -1020,6 +1058,9 @@ impl Engine {
             save_dir: state.saved.settings.save_dir.clone(),
             shutdown: state.shutdown,
             scheduled: scheduled(&state.saved.settings, time_of_day()),
+            ask: self.ask(&state),
+            scanning: state.scans.working,
+            found: state.saved.reports.iter().flat_map(|r| &r.findings).filter(|f| !f.kept).count(),
             rows,
         }
     }
@@ -1116,28 +1157,31 @@ impl Engine {
             .context("torrent not found")
     }
 
+    fn folder_for(&self, mut save_dir: PathBuf, label: &str) -> Result<PathBuf> {
+        if !save_dir.is_absolute() {
+            bail!("choose a folder to save to");
+        }
+        let settings = &self.lock().saved.settings;
+        // Only from the usual folder: one the user picked for this torrent is final.
+        if settings.label_folders
+            && save_dir == settings.save_dir
+            && let Some(folder) = label_folder(label)
+        {
+            save_dir.push(folder);
+        }
+        Ok(save_dir)
+    }
+
     /// `source` is a magnet link, an info hash, an http(s) link or a path to a .torrent file.
     pub async fn add(
         self: &Arc<Self>,
         source: &str,
-        mut save_dir: PathBuf,
+        save_dir: PathBuf,
         label: String,
         use_existing: bool,
     ) -> Result<String> {
         let source = source.trim();
-        if !save_dir.is_absolute() {
-            bail!("choose a folder to save to");
-        }
-        {
-            let settings = &self.lock().saved.settings;
-            // Only from the usual folder: one the user picked for this torrent is final.
-            if settings.label_folders
-                && save_dir == settings.save_dir
-                && let Some(folder) = label_folder(&label)
-            {
-                save_dir.push(folder);
-            }
-        }
+        let save_dir = self.folder_for(save_dir, &label)?;
         if !is_magnet(source) {
             let torrent = if source.starts_with("http://") || source.starts_with("https://") {
                 AddTorrent::from_url(source)
@@ -1145,7 +1189,7 @@ impl Engine {
                 AddTorrent::from_local_filename(source)?
             };
             return self
-                .start_torrent(torrent, &save_dir, Some(label), use_existing)
+                .start_torrent(torrent, &save_dir, Some(label), use_existing, None)
                 .await;
         }
 
@@ -1193,7 +1237,7 @@ impl Engine {
         let key = id.clone();
         let task = tokio::spawn(async move {
             let result = engine
-                .start_torrent(AddTorrent::from_url(magnet), &save_dir, None, use_existing)
+                .start_torrent(AddTorrent::from_url(magnet), &save_dir, None, use_existing, None)
                 .await;
             let mut state = engine.lock();
             match result {
@@ -1223,6 +1267,7 @@ impl Engine {
         save_dir: &Path,
         label: Option<String>,
         use_existing: bool,
+        pick: Option<Pick>,
     ) -> Result<String> {
         // List first: the final folder and any file clash depend on what's inside.
         let list = AddTorrentOptions {
@@ -1247,7 +1292,7 @@ impl Engine {
         {
             bail!(EXISTS);
         }
-        let (peer_limit, add_paused) = {
+        let (peer_limit, add_paused, only, peers) = {
             let mut state = self.lock();
             let meta = state.saved.torrents.entry(id.clone()).or_default();
             if let Some(label) = label {
@@ -1258,8 +1303,17 @@ impl Engine {
                 };
                 meta.log("Added");
             }
+            let (only, mut peers) = (info.only_files, info.seen_peers);
+            let only = match pick {
+                Some(p) => {
+                    (meta.rest, meta.web_seeds) = (p.rest, p.web_seeds);
+                    peers.extend(p.peers);
+                    Some(p.files)
+                }
+                None => only,
+            };
             let s = &state.saved.settings;
-            (s.peer_limit, s.add_paused)
+            (s.peer_limit, s.add_paused, only, peers)
         };
         let options = AddTorrentOptions {
             // Safe: clashes were refused above, or the user agreed to check and reuse them.
@@ -1270,8 +1324,8 @@ impl Engine {
                     .context("unsupported folder name")?
                     .to_owned(),
             ),
-            only_files: info.only_files,
-            initial_peers: Some(info.seen_peers),
+            only_files: only,
+            initial_peers: Some(peers),
             peer_limit: Some(peer_limit),
             paused: add_paused,
             ..Default::default()
@@ -1606,7 +1660,7 @@ impl Engine {
         };
         let what: Vec<String> = b
             .iter()
-            .filter(|(k, v)| a.get(*k) != Some(v) && !["language", "units", "confirm_remove", "notify", "close_to_tray", "check_updates", "watch_dir", "label_folders", "feeds", "start_with_windows"].contains(&k.as_str()))
+            .filter(|(k, v)| a.get(*k) != Some(v) && !["language", "units", "confirm_remove", "notify", "close_to_tray", "check_updates", "watch_dir", "label_folders", "feeds", "start_with_windows", "scan_finished"].contains(&k.as_str()))
             .map(|(k, _)| k.clone())
             .collect();
         if !what.is_empty() {
@@ -2306,6 +2360,102 @@ mod tests {
             assert!(add(t.clone()).await.is_err(), "{}", t.escape_debug().to_string().get(..80).unwrap_or(&t));
         }
         e.stop().await;
+    }
+
+    /// Look first, get only the risky files, scan them, delete the bad one, then the rest.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn risky_files_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = |n: &str| dir.path().join(n);
+        let seed = dirs("seed/Holiday");
+        std::fs::create_dir_all(&seed).unwrap();
+        for n in ["a", "b", "out"] {
+            std::fs::create_dir_all(dirs(n)).unwrap();
+            std::fs::write(dirs(n).join("state.json"), r#"{"settings":{"port":0}}"#).unwrap();
+        }
+        std::fs::write(seed.join("film.mkv"), vec![7; 3 << 20]).unwrap();
+        std::fs::write(seed.join("clip.mp4.exe"), vec![8; 200_000]).unwrap();
+        std::fs::write(seed.join("extras.zip"), vec![9; 100_000]).unwrap();
+        let port = Arc::new(std::sync::atomic::AtomicU16::new(1));
+        let trackers = vec![tracker(port.clone()).await];
+        let options = librqbit::CreateTorrentOptions { piece_length: Some(1 << 16), trackers, ..Default::default() };
+        let torrent = librqbit::create_torrent(&seed, options, &librqbit::spawn_utils::BlockingSpawner::new(4)).await.unwrap();
+        let file = dirs("t.torrent");
+        std::fs::write(&file, torrent.as_bytes().unwrap()).unwrap();
+        let file = file.to_str().unwrap();
+        let a = Engine::start(dirs("a"), dirs("seed")).await.unwrap();
+        let id = a.add(file, dirs("seed"), String::new(), true).await.unwrap();
+        wait_for(&a, &id, "seeding").await;
+        port.store(a.session.listen_addr().unwrap().port(), Relaxed);
+
+        let b = Engine::start(dirs("b"), dirs("out")).await.unwrap();
+        let look = serde_json::to_value(b.check(file).await.unwrap()).unwrap();
+        assert!(b.snapshot().rows.is_empty() && std::fs::read_dir(dirs("out")).unwrap().count() == 1, "looking downloads nothing");
+        let of = |risk: &str| -> Vec<usize> {
+            let files = look["files"].as_array().unwrap().iter().filter(|f| f["risk"] == risk);
+            files.map(|f| f["index"].as_u64().unwrap() as usize).collect()
+        };
+        assert_eq!((of("high").len(), of("check").len(), of("fine").len()), (1, 1, 1), "{look}");
+        assert!(b.add_checked("other", dirs("out"), String::new(), false, vec![0], None).await.is_err());
+        let first = [of("high"), of("check")].concat();
+        b.add_checked(file, dirs("out"), String::new(), false, first, Some(of("fine"))).await.unwrap();
+
+        let film = dirs("out/Holiday/film.mkv");
+        let whole = |p: &Path| std::fs::read(p).is_ok_and(|d| d == vec![7; 3 << 20]);
+        for i in 0.. {
+            if matches!(b.snapshot().ask, Some(Ask::Rest { .. })) {
+                break;
+            }
+            assert!(i < 300, "never scanned: {}", serde_json::to_string(&b.scans()).unwrap());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(matches!(b.snapshot().ask, Some(Ask::Rest { clean: false, .. })), "the disguised program isn't clean");
+        assert!(!whole(&film), "the rest waits");
+        let report = b.scans();
+        let report = serde_json::to_value(&report).unwrap();
+        assert_eq!(report["reports"][0]["findings"].as_array().unwrap().len(), 1, "{report}");
+        let bad = dirs("out/Holiday/clip.mp4.exe");
+        assert!(bad.exists());
+        assert!(b.delete_finding(&id, &film).await.is_err(), "only found files can be deleted");
+        b.delete_finding(&id, &bad).await.unwrap();
+        b.download_rest(&id, true).await.unwrap();
+        wait_for(&b, &id, "seeding").await;
+        assert!(whole(&film));
+        assert!(std::fs::read(dirs("out/Holiday/extras.zip")).unwrap() == vec![9; 100_000]);
+        // The engine may make an empty stand-in, but never the file itself.
+        assert!(std::fs::read(&bad).map_or(true, |d| d != vec![8; 200_000]));
+        assert_eq!(b.snapshot().found, 0);
+
+        // A virus: the torrent stops sharing until the user decides, also after a new scan.
+        let zip = dirs("out/Holiday/extras.zip");
+        let bad_news = |file: &Path| Report {
+            key: id.clone(),
+            id: Some(id.clone()),
+            findings: vec![crate::scan::Finding { file: file.into(), virus: true, sha256: "1".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let found = async |file: &Path| {
+            let (b, news) = (b.clone(), bad_news(file));
+            tokio::task::spawn_blocking(move || b.report(news)).await.unwrap();
+        };
+        found(&zip).await;
+        assert!(b.get(&id).unwrap().is_paused());
+        assert!(matches!(b.snapshot().ask, Some(Ask::Threat { .. })));
+        b.keep_finding(&id, &zip).unwrap();
+        assert!(b.snapshot().ask.is_none() && b.snapshot().found == 0);
+        found(&zip).await;
+        assert!(b.snapshot().ask.is_none(), "kept stays kept");
+        b.clear_scans();
+        found(&zip).await;
+        b.delete_finding(&id, &zip).await.unwrap();
+        wait_for(&b, &id, "paused").await; // checked again after a file is deleted
+        b.resume(&id).await.unwrap();
+        wait_for(&b, &id, "seeding").await;
+        assert!(whole(&film) && std::fs::read(&zip).map_or(true, |d| d != vec![9; 100_000]));
+        b.scan(vec![]).unwrap();
+        b.stop_scan();
+        a.stop().await;
+        b.stop().await;
     }
 
     /// The watched folder: a good file is added and renamed, a bad one is reported once.

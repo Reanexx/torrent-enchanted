@@ -43,6 +43,7 @@ export const SECTIONS = [
       seg("units", "Speed units", "1 MB/s is 8 Mbps. Internet plans are sold in Mbps.", [["both", "Both"], ["bytes", "MB/s"], ["bits", "Mbps"]]),
       toggle("confirm_remove", "Ask before removing", "Removing never deletes files unless you tick the box."),
       toggle("notify", "Notifications", "When a download finishes, or a feed or the watched folder adds one."),
+      toggle("scan_finished", "Scan finished downloads", "Looks for viruses with the antivirus on this PC. A torrent with a threat is paused."),
       toggle("close_to_tray", "Keep running when closed", "The close button hides the window next to the clock. Exit from the File menu or the icon there."),
       toggle("check_updates", "Check for new versions", "Asks GitHub when the app opens. Nothing is downloaded on its own."),
       toggle("start_with_windows", "Start with the PC", "Adds the app to your own startup list. No admin rights needed."),

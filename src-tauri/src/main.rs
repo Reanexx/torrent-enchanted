@@ -5,6 +5,7 @@ mod engine;
 mod feed;
 mod natpmp;
 mod platform;
+mod scan;
 mod watch;
 
 use std::{
@@ -13,7 +14,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-use engine::{Details, Diagnostics, Engine, Event, Settings, Snapshot, TorrentOptions};
+use engine::{Details, Preview, ScanState, Diagnostics, Engine, Event, Settings, Snapshot, TorrentOptions};
 use serde::Serialize;
 use tauri::{
     AppHandle, Manager, RunEvent, State, WindowEvent,
@@ -197,6 +198,73 @@ async fn check_update(app: State<'_, App>) -> Res<Option<String>> {
     app.engine()?.newer_version().await.map_err(text)
 }
 
+/// The file list of a torrent that isn't added yet, with what looks risky.
+#[tauri::command]
+async fn check_torrent(app: State<'_, App>, source: String) -> Res<Preview> {
+    app.engine()?.check(&source).await.map_err(text)
+}
+
+#[tauri::command]
+async fn add_checked(
+    app: State<'_, App>,
+    source: String,
+    save_dir: PathBuf,
+    label: String,
+    use_existing: bool,
+    files: Vec<usize>,
+    rest: Option<Vec<usize>>,
+) -> Res<String> {
+    app.engine()?.add_checked(&source, save_dir, label, use_existing, files, rest).await.map_err(text)
+}
+
+#[tauri::command]
+async fn download_rest(app: State<'_, App>, id: String, yes: bool) -> Res<()> {
+    app.engine()?.download_rest(&id, yes).await.map_err(text)
+}
+
+#[tauri::command(async)]
+fn scans(app: State<App>) -> Res<ScanState> {
+    Ok(app.engine()?.scans())
+}
+
+/// No ids: everything that's downloaded.
+#[tauri::command]
+async fn scan_torrents(app: State<'_, App>, ids: Vec<String>) -> Res<()> {
+    app.engine()?.scan(ids).map_err(text)
+}
+
+#[tauri::command]
+async fn scan_folder(app: State<'_, App>, folder: PathBuf) -> Res<()> {
+    app.engine()?.scan_folder(folder).map_err(text)
+}
+
+#[tauri::command(async)]
+fn stop_scan(app: State<App>) -> Res<()> {
+    app.engine()?.stop_scan();
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn clear_scans(app: State<App>) -> Res<()> {
+    app.engine()?.clear_scans();
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn keep_finding(app: State<App>, key: String, file: PathBuf) -> Res<()> {
+    app.engine()?.keep_finding(&key, &file).map_err(text)
+}
+
+#[tauri::command]
+async fn delete_finding(app: State<'_, App>, key: String, file: PathBuf) -> Res<()> {
+    app.engine()?.delete_finding(&key, &file).await.map_err(text)
+}
+
+#[tauri::command(async)]
+fn show_finding(app: State<App>, key: String, file: PathBuf) -> Res<()> {
+    platform::reveal(&app.engine()?.finding_path(&key, &file).map_err(text)?)
+}
+
 #[tauri::command(async)]
 fn open_download_page() -> Res<()> {
     platform::open("https://github.com/Reanexx/torrent-enchanted/releases/latest")
@@ -235,6 +303,9 @@ fn on_event(handle: &AppHandle, event: Event) {
     let (title, body) = match event {
         Event::Finished(name) => ("Download finished", name),
         Event::Added(name) => ("Download added", name),
+        Event::Threat(name) => ("Threat found", name),
+        Event::Suspicious(name) => ("Suspicious file found", name),
+        Event::Scanned(name) => ("The risky files are scanned", name),
         Event::Failed(why) => ("Couldn't add a torrent", why),
         Event::ShutDown => {
             // A minute to change your mind: the app shows a Cancel button.
@@ -363,6 +434,17 @@ fn main() {
             set_shutdown,
             check_update,
             open_download_page,
+            check_torrent,
+            add_checked,
+            download_rest,
+            scans,
+            scan_torrents,
+            scan_folder,
+            stop_scan,
+            clear_scans,
+            keep_finding,
+            delete_finding,
+            show_finding,
             quit
         ])
         .build(tauri::generate_context!())

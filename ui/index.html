@@ -24,6 +24,7 @@
   <nav id="library"></nav>
   <h2 data-t>Labels</h2>
   <nav id="labels"></nav>
+  <button class="nav" id="open-scan"><i data-icon="shield"></i><span data-t>Virus scan</span><small id="scan-found"></small></button>
   <button class="nav" id="open-settings"><i data-icon="gear"></i><span data-t>Settings</span></button>
   <div class="connection"><i class="dot" id="conn-dot"></i><span id="conn-text"></span><small id="conn-dht"></small></div>
 </aside>
@@ -89,6 +90,28 @@
   </footer>
 </main>
 
+<section id="scan" class="scan" hidden tabindex="-1">
+  <div class="head">
+    <div><h1 data-t>Virus scan</h1><p id="v-sub"></p></div>
+    <button class="tool text" id="v-folder" type="button" data-t>Scan a folder</button>
+    <button class="primary" id="v-all" type="button" data-t>Scan all downloads</button>
+  </div>
+  <div class="card v-run" id="v-run" hidden>
+    <div class="v-line"><b id="v-name"></b><button class="tool text" id="v-stop" type="button" data-t>Stop</button></div>
+    <div class="bar"><i id="v-bar"></i></div>
+    <div class="v-line"><small id="v-file"></small><small id="v-count"></small></div>
+  </div>
+  <div class="v-sums">
+    <div class="card"><small data-t>Files scanned</small><b id="v-files"></b></div>
+    <div class="card"><small data-t>Clean</small><b id="v-clean" class="good"></b></div>
+    <div class="card"><small data-t>Suspicious</small><b id="v-odd" class="warn"></b></div>
+    <div class="card"><small data-t>Threats</small><b id="v-bad" class="bad"></b></div>
+  </div>
+  <div class="v-line"><h3 data-t>Results</h3><button class="tool text" id="v-clear" type="button" data-t>Clear</button></div>
+  <div class="card" id="v-list"></div>
+  <p class="v-none" id="v-none" data-t>Nothing was scanned yet.</p>
+</section>
+
 <section id="settings" class="settings" hidden tabindex="-1">
   <nav class="s-nav" id="s-nav-wrap"><h4 data-t>Settings</h4><div id="s-nav"></div><button class="nav back" id="s-back" type="button"><span data-t>← Back to torrents</span></button></nav>
   <div class="s-body" id="s-body"></div>
@@ -108,7 +131,7 @@
   <label><span data-t>Label</span><input id="a-label" maxlength="40"></label>
   <div class="choices" data-for="a-label"></div>
   <p class="problem" id="a-problem" role="alert"></p>
-  <menu><button class="tool text" value="cancel" formnovalidate data-t>Cancel</button><button class="primary" id="a-ok" type="button" data-t>Add</button></menu>
+  <menu><button class="tool text" value="cancel" formnovalidate data-t>Cancel</button><button class="tool text" id="a-check" type="button" data-t>Check first</button><button class="primary" id="a-ok" type="button" data-t>Add</button></menu>
 </form></dialog>
 
 <dialog id="dlg-label"><form method="dialog">
@@ -141,6 +164,23 @@
   <p class="hint" data-t>0 means only the overall limit applies.</p>
   <label class="check"><input type="checkbox" id="o-auto"><span data-t>Start when the app opens</span></label>
   <menu><button class="tool text" type="button" data-close data-t>Cancel</button><button class="primary" value="ok" data-t>Save</button></menu>
+</form></dialog>
+
+<dialog id="dlg-check" class="wide"><form method="dialog">
+  <h3 data-t>Check before downloading</h3>
+  <p id="c-text"></p>
+  <div id="c-card"><b id="c-found"></b><small data-t>This looks at names, types and sizes. The contents can only be scanned once they are here.</small></div>
+  <div class="card v-scroll" id="c-list"></div>
+  <p class="hint" id="c-hint"></p>
+  <menu><button class="tool text" type="button" data-close data-t>Cancel</button><button class="tool text" value="skip" id="c-skip" data-t>Download without risky files</button><button class="primary" value="scan" id="c-scan" data-t>Scan risky files first</button><button class="primary" value="all" id="c-all" data-t>Download</button></menu>
+</form></dialog>
+
+<dialog id="dlg-threat" class="wide"><form method="dialog">
+  <h3 id="h-title"></h3>
+  <p id="h-text"></p>
+  <dl class="card h-facts"><dt data-t>File</dt><dd id="h-file"></dd><dt data-t>Threat</dt><dd id="h-threat"></dd><dt data-t>Found by</dt><dd id="h-by"></dd><dt>SHA-256</dt><dd id="h-sha"></dd></dl>
+  <p class="hint" data-t>Deleting can't be undone.</p>
+  <menu><button class="tool text" value="keep" data-t>Keep the file</button><button class="tool text" type="button" id="h-show" autofocus data-t>Show in folder</button><button class="danger" value="delete" data-t>Delete the file</button></menu>
 </form></dialog>
 
 <div id="toast" role="alert" hidden></div>
