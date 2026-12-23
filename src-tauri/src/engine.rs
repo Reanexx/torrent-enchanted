@@ -2134,7 +2134,8 @@ mod tests {
         wait_for(&b, &id, "stopped").await;
         let d = b.diagnostics(Some(&id));
         assert!(d.torrent.is_some() && d.hash_fails == 0);
-        assert!(d.encrypted > 0 || std::env::var("TE_ENCRYPTION").is_err());
+        let required = std::env::var("TE_ENCRYPTION").is_ok_and(|e| e == "require");
+        assert!(d.encrypted > 0 || !required);
         b.remove(&id, true).await.unwrap();
         assert!(!dirs("out").join("data.iso").exists());
         assert!(source.exists() && b.snapshot().rows.is_empty());

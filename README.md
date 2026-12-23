@@ -30,6 +30,27 @@ The portable app needs Microsoft's WebView2, which Windows 11 and up-to-date Win
 
 The app contacts GitHub once at start to see if there's a newer version. You can turn that off in Settings.
 
+## Speed
+
+Measured with the tests in this repository on 23 December 2026: 1 GB, every piece checked against its hash, none failed.
+
+| Test | Runs | Typical |
+|---|---|---|
+| From 8 seeds at once, 16 MB pieces | 732, 720, 728 MB/s | **728 MB/s** (5.8 Gbps) |
+| From 1 seed, 1 MB pieces | 235, 212, 212, 216 MB/s | **214 MB/s** (1.7 Gbps) |
+| From 1 seed, encrypted connections only | 171, 168, 168 MB/s | **168 MB/s** (1.3 Gbps) |
+
+Read these numbers for what they are. The seeds and the download run on the same PC (Ryzen 7 9700X, 32 GB of memory, WD Green SN3000 SSD, Windows 11), so they show what the app itself can handle, without a network in between. Your real speed depends on your connection, the seeds and your drive. Other torrent apps weren't measured.
+
+Try it on your own PC:
+
+```powershell
+$env:TE_TEST_MB = 1024
+cargo test --manifest-path src-tauri/Cargo.toml many_seeds -- --nocapture
+cargo test --manifest-path src-tauri/Cargo.toml two_engines -- --nocapture
+$env:TE_ENCRYPTION = "require"   # then run two_engines again for encrypted connections
+```
+
 ## Build it yourself
 
 You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and the [Tauri requirements](https://tauri.app/start/prerequisites/) for your system.
@@ -44,7 +65,6 @@ npm run build     # app and packages for the system you're on
 
 GitHub Actions tests and builds every package (`.github/workflows/build.yml`). Pushing a tag like `v0.2.0` makes a draft release with them.
 
-Set `TE_ENCRYPTION=require` to run the download test over encrypted connections.
 
 | Where | What |
 |---|---|
