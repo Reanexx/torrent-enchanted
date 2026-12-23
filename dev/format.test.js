@@ -1,6 +1,8 @@
 import test from "node:test";
 import { strictEqual as eq } from "node:assert";
 import * as f from "../ui/format.js";
+import { LANGUAGES } from "../ui/i18n.js";
+import { read, texts } from "./texts.js";
 
 test("sizes and speeds", () => {
   eq(f.size(6.2e9), "6.20 GB"); eq(f.size(354e6), "354 MB"); eq(f.size(0), "0 B"); eq(f.size(999.9e6), "1.00 GB");
@@ -27,4 +29,12 @@ test("likely causes of low speed", async () => {
   eq(slow.length, 3);
   eq(causes({ ...d, down_avg: 1e6 }, { ...s, down_limit: 1e6 })[0], "Your download limit is reached. Raise it in Bandwidth.");
   eq(causes({ ...d, active: 0 }, s)[0], "Nothing is downloading right now.");
+});
+test("every text is in every language", () => {
+  for (const [code] of LANGUAGES.slice(1)) {
+    const words = JSON.parse(read(`ui/lang/${code}.json`));
+    eq([...texts()].filter((s) => !words[s]).join("\n"), "", code);
+    eq(Object.keys(words).filter((s) => !texts().has(s)).join("\n"), "", `${code}: not used any more`);
+    for (const [en, said] of Object.entries(words)) eq(said.includes("{n}"), en.includes("{n}"), `${code}: ${en}`);
+  }
 });

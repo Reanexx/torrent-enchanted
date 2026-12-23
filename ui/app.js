@@ -643,7 +643,7 @@ async function askOptions(r) {
   act(() => call("set_options", { id: r.id, options }));
 }
 
-const settings = settingsPage({ call, h, $, ask, toast, problem, setLanguage, refresh, still, onSaved: (s) => { ui.prefs = s; draw(); } });
+const settings = settingsPage({ call, h, $, ask, toast, problem, setLanguage, refresh, still, onSaved: (s) => { ui.prefs = s; $("d-list").replaceChildren(); draw(); } });
 
 // ---------- wiring ----------
 const buttons = {
@@ -704,7 +704,7 @@ draw();
   await refresh(true);
   if (!ui.ready) return setTimeout(start, 250);
   ui.prefs = await call("settings");
-  setLanguage(ui.prefs.language);
+  await setLanguage(ui.prefs.language).catch((e) => console.error(e)); // English then
   draw();
   setInterval(() => refresh(true), 1000);
   if (ui.prefs.check_updates) checkUpdate(false);

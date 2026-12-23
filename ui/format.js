@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
 
 function split(bytes) {
@@ -38,10 +40,11 @@ export const percent = (done, total) => (total ? Math.floor((done / total) * 100
 
 export function duration(s) {
   if (s == null) return "—";
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-  if (s < 86400 * 100) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
+  const [day, hour, min, sec] = t("d h m s").split(" ");
+  if (s < 60) return `${s}${sec}`;
+  if (s < 3600) return `${Math.floor(s / 60)}${min} ${s % 60}${sec}`;
+  if (s < 86400) return `${Math.floor(s / 3600)}${hour} ${Math.floor((s % 3600) / 60)}${min}`;
+  if (s < 86400 * 100) return `${Math.floor(s / 86400)}${day} ${Math.floor((s % 86400) / 3600)}${hour}`;
   return "∞";
 }
 

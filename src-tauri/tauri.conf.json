@@ -9,7 +9,7 @@
     "windows": [
       { "title": "Torrent Enchanted", "width": 1280, "height": 850, "minWidth": 960, "minHeight": 680, "center": true, "decorations": false, "backgroundColor": "#19181C" }
     ],
-    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; script-src 'self'" }
+    "security": { "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; script-src 'self'" }
   },
   "plugins": { "deep-link": { "desktop": { "schemes": ["magnet"] } } },
   "bundle": {

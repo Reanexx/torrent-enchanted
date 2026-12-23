@@ -1,5 +1,5 @@
 // The settings page: every option, the speed profiles, live numbers and likely causes of low speed.
-import { t } from "./i18n.js";
+import { t, LANGUAGES } from "./i18n.js";
 import { size, speed, mbps } from "./format.js";
 
 /** What each profile sets. Anything else is left as the user had it. */
@@ -8,7 +8,7 @@ export const PROFILES = {
   speed: { peer_limit: 600, request_window: 512, max_downloads: 3, connect_timeout: 4, concurrent_checks: 4, worker_threads: 0 },
   light: { peer_limit: 80, request_window: 64, max_downloads: 1, connect_timeout: 6, concurrent_checks: 1, worker_threads: 2 },
 };
-const PROFILE_TEXT = {
+export const PROFILE_TEXT = {
   balanced: ["Balanced", "300 peers, 5 downloads at once"],
   speed: ["Higher speed", "600 peers, bigger request queue, 3 downloads at once"],
   light: ["Lower resource use", "80 peers, 2 threads, 1 download at once"],
@@ -23,6 +23,7 @@ const rate = (key, label, help) => ({ kind: "rate", key, label, help });
 const seg = (key, label, help, options, restart) => ({ kind: "seg", key, label, help, options, restart });
 const text = (key, label, help, o = {}) => ({ kind: "text", key, label, help, ...o });
 const time = (key, label, help) => ({ kind: "time", key, label, help });
+const pick = (key, label, help, options) => ({ kind: "pick", key, label, help, options });
 const info = (label, help, value) => ({ kind: "info", label, help, value });
 
 const both = (b) => `${speed(b)} · ${mbps(b)}`;
@@ -38,6 +39,7 @@ export const SECTIONS = [
       toggle("add_paused", "Add torrents paused", "New torrents wait for you to press Resume."),
     ]],
     ["Interface", [
+      pick("language", "Language", "", LANGUAGES),
       seg("units", "Speed units", "1 MB/s is 8 Mbps. Internet plans are sold in Mbps.", [["both", "Both"], ["bytes", "MB/s"], ["bits", "Mbps"]]),
       toggle("confirm_remove", "Ask before removing", "Removing never deletes files unless you tick the box."),
       toggle("notify", "Notifications", "When a download finishes, or a feed or the watched folder adds one."),
@@ -113,7 +115,7 @@ export const SECTIONS = [
       num("worker_threads", "Engine threads", "0 uses one per processor core.", { min: 0, max: 256, restart: true, profile: true }),
     ]],
   ]],
-  ["seeding", "Seeding", "Sharing finished torrents with others.", [
+  ["seeding", "Sharing", "Sharing finished torrents with others.", [
     ["Stop seeding automatically", [
       num("seed_ratio", "At share ratio", "Stop after uploading this many times the torrent's size. 0 means never.", { min: 0, max: 1000, step: 0.1 }),
       num("seed_minutes", "After seeding for", "0 means never.", { min: 0, max: 1e6, unit: "min" }),
@@ -165,6 +167,8 @@ export const SECTIONS = [
     ]],
   ]],
 ];
+
+const LABEL = Object.fromEntries(SECTIONS.flatMap(([, , , cards]) => cards).flatMap(([, fields]) => fields).map((f) => [f.key, f.label]));
 
 /** Likely reasons for low speed, most important first. `s` is the saved settings. */
 export function causes(d, s) {
@@ -252,6 +256,13 @@ export function settingsPage({ call, h, $, ask, toast, problem, setLanguage, ref
         b.onclick = () => setValue(f.key, value);
         return b;
       }));
+    }
+    if (f.kind === "pick") {
+      const s = h("select", {}, ...f.options.map(([value, name]) => h("option", { value }, name)));
+      s.value = v;
+      s.setAttribute("aria-label", t(f.label));
+      s.onchange = () => setValue(f.key, s.value);
+      return s;
     }
     if (f.kind === "text" && f.area) {
       const a = h("textarea", { rows: 3, spellcheck: false, value: v });
@@ -357,7 +368,7 @@ export function settingsPage({ call, h, $, ask, toast, problem, setLanguage, ref
     const notes = causes(d, saved).slice(0, 3).map((c) => h("p", { className: "note" }, h("b", {}, t("Likely limit:")), " ", t(c)));
     const c = d.change;
     if (c) {
-      const what = c.what.map((k) => k.replaceAll("_", " ")).join(", ");
+      const what = c.what.map((k) => t(LABEL[k] ?? k)).join(", ");
       const after = c.after == null ? t("measuring…") : both(c.after);
       notes.push(h("p", { className: "note" }, h("b", {}, t("Last change:")), " ", `${what}. ${t("Before")} ${both(c.before)}, ${t("after")} ${after} (${t("30-second average")}).`));
     }
@@ -396,7 +407,7 @@ export function settingsPage({ call, h, $, ask, toast, problem, setLanguage, ref
       await call("set_settings", { settings: form });
       saved = await call("settings");
       form = structuredClone(saved);
-      setLanguage(saved.language);
+      await setLanguage(saved.language);
       onSaved(saved);
       show(section);
       toast(t("Saved"));
@@ -406,7 +417,7 @@ export function settingsPage({ call, h, $, ask, toast, problem, setLanguage, ref
   }
 
   $("s-nav").replaceChildren(...SECTIONS.map(([id, title]) => {
-    const b = h("button", { type: "button", className: "nav" }, h("span", {}, t(title)));
+    const b = h("button", { type: "button", className: "nav" }, h("span", { "data-t": title }, t(title)));
     b.dataset.sec = id;
     b.onclick = () => show(id);
     return b;

@@ -27,6 +27,7 @@ The portable app needs Microsoft's WebView2, which Windows 11 and up-to-date Win
 - RSS feeds with word filters, a watched folder, a folder per label
 - Status of every tracker, live diagnostics and likely causes of low speed
 - System tray, notifications, turning the PC off when done
+- English, Chinese, Hindi, Spanish, Arabic, French and Turkish
 
 The app contacts GitHub once at start to see if there's a newer version. You can turn that off in Settings.
 

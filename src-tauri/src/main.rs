@@ -8,6 +8,7 @@ mod platform;
 mod watch;
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
 };
@@ -142,12 +143,14 @@ fn settings(app: State<App>) -> Res<Settings> {
 }
 
 #[tauri::command(async)]
-fn set_settings(app: State<App>, settings: Settings) -> Res<()> {
+fn set_settings(app: State<App>, handle: AppHandle, settings: Settings) -> Res<()> {
     let engine = app.engine()?;
     if settings.start_with_windows != engine.settings().start_with_windows {
         platform::start_at_login(settings.start_with_windows)?;
     }
-    engine.set_settings(settings).map_err(text)
+    engine.set_settings(settings).map_err(text)?;
+    let _ = tray_menu(&handle); // may be in a new language
+    Ok(())
 }
 
 #[tauri::command]
@@ -212,6 +215,22 @@ fn show_window(handle: &AppHandle) {
     }
 }
 
+/// A text in the user's language, from the same files as the window.
+fn say(handle: &AppHandle, english: &str) -> String {
+    let language = handle.state::<App>().engine().map(|e| e.settings().language);
+    let file = match language.as_deref() {
+        Ok("zh") => include_str!("../../ui/lang/zh.json"),
+        Ok("hi") => include_str!("../../ui/lang/hi.json"),
+        Ok("es") => include_str!("../../ui/lang/es.json"),
+        Ok("ar") => include_str!("../../ui/lang/ar.json"),
+        Ok("fr") => include_str!("../../ui/lang/fr.json"),
+        Ok("tr") => include_str!("../../ui/lang/tr.json"),
+        _ => "{}",
+    };
+    let words: HashMap<String, String> = serde_json::from_str(file).unwrap_or_default();
+    words.get(english).cloned().unwrap_or(english.into())
+}
+
 fn on_event(handle: &AppHandle, event: Event) {
     let (title, body) = match event {
         Event::Finished(name) => ("Download finished", name),
@@ -227,17 +246,14 @@ fn on_event(handle: &AppHandle, event: Event) {
         }
     };
     let on = handle.state::<App>().engine().is_ok_and(|e| e.settings().notify);
-    if on && let Err(e) = handle.notification().builder().title(title).body(body).show() {
+    if on && let Err(e) = handle.notification().builder().title(say(handle, title)).body(body).show() {
         eprintln!("can't notify: {e}");
     }
 }
 
 fn tray(app: &tauri::App) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open Torrent Enchanted", true, None::<&str>)?;
-    let exit = MenuItem::with_id(app, "exit", "Exit", true, None::<&str>)?;
-    let mut tray = TrayIconBuilder::new()
+    let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("Torrent Enchanted")
-        .menu(&Menu::with_items(app, &[&open, &exit])?)
         .show_menu_on_left_click(false)
         .on_menu_event(|handle, event| match event.id.as_ref() {
             "open" => show_window(handle),
@@ -257,7 +273,14 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
-    tray.build(app).map(|_| ())
+    tray.build(app)?;
+    tray_menu(app.handle())
+}
+
+fn tray_menu(handle: &AppHandle) -> tauri::Result<()> {
+    let item = |id, name| MenuItem::with_id(handle, id, say(handle, name), true, None::<&str>);
+    let menu = Menu::with_items(handle, &[&item("open", "Open Torrent Enchanted")?, &item("exit", "Exit")?])?;
+    handle.tray_by_id("main").map_or(Ok(()), |tray| tray.set_menu(Some(menu)))
 }
 
 /// Goes through the normal exit, so the engine saves before the app starts again.
@@ -283,6 +306,7 @@ fn start_engine(handle: AppHandle) {
             engine.on_event(move |event| on_event(&handle, event));
         }
         let _ = handle.state::<App>().engine.set(engine);
+        let _ = tray_menu(&handle); // the language is known now
     });
 }
 

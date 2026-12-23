@@ -4,7 +4,7 @@ const { readFile } = require("node:fs/promises");
 const path = require("node:path");
 
 const ui = path.join(__dirname, "../ui");
-const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml" };
+const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml" };
 createServer(async (req, res) => {
   const name = path.normalize(new URL(req.url, "http://x").pathname);
   const file = name === path.normalize("/mock.js") ? path.join(__dirname, "mock.js") : path.join(ui, name.endsWith(path.sep) ? "index.html" : name);

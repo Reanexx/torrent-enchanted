@@ -171,6 +171,9 @@ impl Settings {
         if !["auto", "prefer", "require"].contains(&self.encryption.as_str()) {
             self.encryption = "auto".into();
         }
+        if !["en", "zh", "hi", "es", "ar", "fr", "tr"].contains(&self.language.as_str()) {
+            self.language = "en".into();
+        }
         self.schedule_from = self.schedule_from.min(24 * 60 - 1);
         self.schedule_to = self.schedule_to.min(24 * 60 - 1);
         self.feeds.retain(|f| !f.url.trim().is_empty());

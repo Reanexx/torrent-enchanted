@@ -1,5 +1,5 @@
 // Stands in for the Rust side so the UI can be opened in a browser (npm run preview).
-// ?stress = long names and big numbers, ?tr = Turkish, ?empty = no torrents.
+// ?stress = long names and big numbers, ?lang=ar = Arabic (any language code), ?empty = no torrents.
 const q = new URLSearchParams(location.search);
 const row = (id, name, kind, label, size, done, status, down = 0, up = 0, eta = null, seeds = 0, peers = 0) =>
   ({ id, name, kind, label, size, done, status, down, up, eta, seeds, peers, added: 100 - +id, error: null, avg: down * 0.9, priority: 0 });
@@ -29,7 +29,7 @@ const defaults = {
   encryption: "auto", notify: true, close_to_tray: false, check_updates: true, schedule: false, schedule_from: 540, schedule_to: 1080, schedule_down: 1e6, schedule_up: 1e5,
   watch_dir: "", label_folders: false, feeds: [],
 };
-let settings = { ...defaults, language: q.has("tr") ? "tr" : "en" };
+let settings = { ...defaults, language: q.get("lang") ?? "en" };
 if (q.has("stress")) settings.feeds = [{ url: `https://example.org/${"very-long-".repeat(20)}feed.xml`, words: "ubuntu amd64 -beta ".repeat(8), label: "A very long label that someone typed" }, { url: "https://example.org/b", words: "", label: "" }];
 let shutdown = q.has("off") ? "counting" : "off";
 let restart = false, change = null;
