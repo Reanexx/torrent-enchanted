@@ -1,7 +1,7 @@
 {
   "name": "torrent-enchanted",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "scripts": {
     "preview": "node dev/serve.js",
     "dev": "tauri dev",

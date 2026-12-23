@@ -35,7 +35,8 @@ pub struct TrackerComms {
     tx: Sender,
     // This MUST be set as trackers don't work with 0 port.
     announce_port: u16,
-    reqwest_client: reqwest::Client,
+    announce_client: reqwest::Client,
+    public_client: reqwest::Client,
     key: u32,
 }
 
@@ -138,6 +139,13 @@ async fn udp_tracker_to_socket_addrs(
     Ok(res)
 }
 
+/// Torrent Enchanted: whether this address is surely a tracker's. Only these may be in the
+/// home network, so a torrent can't use the app to press buttons on the router's pages.
+pub fn is_announce(url: &Url) -> bool {
+    let last = url.path_segments().and_then(|mut s| s.next_back()).unwrap_or_default();
+    matches!(url.scheme(), "http" | "https") && matches!(last, "announce" | "announce.php")
+}
+
 impl TrackerComms {
     // TODO: fix too many args
     #[allow(clippy::too_many_arguments)]
@@ -148,7 +156,8 @@ impl TrackerComms {
         stats: Box<dyn TorrentStatsProvider>,
         force_interval: Option<Duration>,
         announce_port: u16,
-        reqwest_client: reqwest::Client,
+        announce_client: reqwest::Client,
+        public_client: reqwest::Client,
         udp_client: UdpTrackerClient,
     ) -> Option<BoxStream<'static, SocketAddr>> {
         let trackers = trackers
@@ -180,7 +189,8 @@ impl TrackerComms {
                 force_tracker_interval: force_interval,
                 tx,
                 announce_port,
-                reqwest_client,
+                announce_client,
+                public_client,
                 key: rand::random(),
             });
             let mut futures = FuturesUnordered::new();
@@ -302,11 +312,18 @@ impl TrackerComms {
         }
         url.set_query(Some(&queries));
 
-        let response: reqwest::Response = self.reqwest_client.get(url).send().await?;
+        let client = if is_announce(&url) { &self.announce_client } else { &self.public_client };
+        let mut response = client.get(url).timeout(Duration::from_secs(60)).send().await?;
         if !response.status().is_success() {
             anyhow::bail!("tracker responded with {:?}", response.status());
         }
-        let bytes = response.bytes().await?;
+        let mut bytes = vec![];
+        while let Some(part) = response.chunk().await? {
+            bytes.extend_from_slice(&part);
+            if bytes.len() > 8 * 1024 * 1024 {
+                anyhow::bail!("the tracker's answer is too big");
+            }
+        }
         if let Ok((error, _)) =
             bencode::from_bytes_with_rest::<tracker_comms_http::TrackerError>(&bytes)
         {

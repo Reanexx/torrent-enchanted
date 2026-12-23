@@ -3,7 +3,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::Read,
     net::SocketAddr,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -12,6 +12,7 @@ use std::{
 };
 
 use crate::{
+    net_guard,
     ApiError, CreateTorrentOptions, FileInfos, ManagedTorrent, ManagedTorrentShared,
     api::TorrentIdOrHash,
     api_error::WithStatus,
@@ -54,6 +55,7 @@ use futures::{
 };
 use http::StatusCode;
 use itertools::Itertools;
+use librqbit_core::torrent_metainfo::safe_name;
 use librqbit_core::{
     crate_version,
     directories::get_configuration_directory,
@@ -118,6 +120,9 @@ pub struct Session {
     dht: Option<Dht>,
     pub(crate) connector: Arc<StreamConnector>,
     reqwest_client: reqwest::Client,
+    /// For addresses that come from torrents: see net_guard.
+    pub(crate) public_client: reqwest::Client,
+    announce_client: reqwest::Client,
     udp_tracker_client: UdpTrackerClient,
     disable_trackers: bool,
 
@@ -166,14 +171,14 @@ async fn torrent_from_url(
 ) -> anyhow::Result<ParsedTorrentFile> {
     let response = reqwest_client
         .get(url)
+        .timeout(Duration::from_secs(120))
         .send()
         .await
         .context("error downloading torrent metadata")?;
     if !response.status().is_success() {
         bail!("GET {} returned {}", url, response.status())
     }
-    let b = response
-        .bytes()
+    let b = net_guard::read_up_to(response, 64 * 1024 * 1024)
         .await
         .with_context(|| format!("error reading response body from {url}"))?;
     torrent_from_bytes(b).context("error decoding torrent")
@@ -715,8 +720,8 @@ impl Session {
                 .client_name_and_version
                 .unwrap_or_else(|| crate::client_name_and_version().to_owned());
 
-            let reqwest_client = {
-                let builder = if let Some(proxy_url) = proxy_url {
+            let http_builder = || {
+                let builder = if let Some(proxy_url) = proxy_url.clone() {
                     let proxy = reqwest::Proxy::all(proxy_url)
                         .context("error creating socks5 proxy for HTTP")?;
                     reqwest::Client::builder().proxy(proxy)
@@ -730,11 +735,12 @@ impl Session {
                     b
                 };
 
-                builder
-                    .user_agent(&client_name_and_version)
-                    .build()
-                    .context("error building HTTP(S) client")?
+                anyhow::Ok(builder.user_agent(&client_name_and_version))
             };
+            let build = |b: reqwest::ClientBuilder| b.build().context("error building HTTP(S) client");
+            let reqwest_client = build(http_builder()?)?;
+            let public_client = build(net_guard::public_only(http_builder()?))?;
+            let announce_client = build(net_guard::announce_only(http_builder()?))?;
 
             let stream_connector = Arc::new(
                 StreamConnector::new(StreamConnectorArgs {
@@ -805,6 +811,8 @@ impl Session {
                 listen_addr: listen_result.as_ref().map(|l| l.addr),
                 default_storage_factory: opts.default_storage_factory,
                 reqwest_client,
+                public_client,
+                announce_client,
                 connector: stream_connector,
                 root_span: opts.root_span,
                 stats: Arc::new(SessionStats::new()),
@@ -1212,24 +1220,13 @@ impl Session {
             return Ok(None);
         }
 
-        fn check_valid(pb: &Path) -> anyhow::Result<()> {
-            if pb.components().any(|x| !matches!(x, Component::Normal(_))) {
-                bail!("path traversal in torrent name detected")
-            }
-            Ok(())
-        }
-
         if let Some(name) = info.name()
             && !name.is_empty()
         {
-            let pb = PathBuf::from(name.as_ref());
-            check_valid(&pb)?;
-            return Ok(Some(pb));
+            return Ok(Some(safe_name(&name).into()));
         };
         if let Some(name) = magnet_name {
-            let pb = PathBuf::from(name);
-            check_valid(&pb)?;
-            return Ok(Some(pb));
+            return Ok(Some(safe_name(name).into()));
         }
         // Let the subfolder name be the longest filename
         let longest = files
@@ -1603,7 +1600,8 @@ impl Session {
             Box::new(tracker_rx_stats),
             force_tracker_interval,
             self.announce_port().unwrap_or(4240),
-            self.reqwest_client.clone(),
+            self.announce_client.clone(),
+            self.public_client.clone(),
             self.udp_tracker_client.clone(),
         );
 

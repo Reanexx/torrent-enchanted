@@ -25,7 +25,6 @@ use url::Url;
 
 use super::{AtomicPeerCounters, TorrentStateLive, write_to_disk};
 use crate::{
-    file_info::FileInfo,
     piece_tracker::{AcquireRequest, AcquireResult},
 };
 
@@ -77,7 +76,8 @@ pub fn web_seeds_in(torrent: &[u8]) -> Vec<String> {
 
 /// Where a file is on the server: the address itself for a single file, else
 /// address/torrent name/path. An address that ends with a slash is always a folder.
-fn file_url(base: &Url, name: &str, single: bool, file: &FileInfo) -> Option<Url> {
+/// `file` is the path as the torrent has it, which may differ from the name on this drive.
+fn file_url(base: &Url, name: &str, single: bool, file: &[String]) -> Option<Url> {
     if single && !base.path().ends_with('/') {
         return Some(base.clone());
     }
@@ -88,9 +88,7 @@ fn file_url(base: &Url, name: &str, single: bool, file: &FileInfo) -> Option<Url
         if !single {
             path.push(name);
         }
-        for part in file.relative_filename.components() {
-            path.push(part.as_os_str().to_str()?);
-        }
+        path.extend(file);
     }
     Some(url)
 }
@@ -106,7 +104,7 @@ impl TorrentStateLive {
         if !list.is_empty() {
             return;
         }
-        for (i, url) in urls.into_iter().take(MAX_SEEDS).enumerate() {
+        for (i, url) in urls.into_iter().filter(crate::may_ask).take(MAX_SEEDS).enumerate() {
             let seed = Arc::new(WebSeed {
                 url,
                 bytes: Default::default(),
@@ -210,7 +208,7 @@ impl TorrentStateLive {
         pieces: &[ValidPieceIndex],
     ) -> anyhow::Result<()> {
         let session = self.shared.session.upgrade().context("session is dead")?;
-        let client = session.http_client().clone();
+        let client = session.public_client.clone();
         let start = self.lengths.piece_offset(pieces[0]);
         let size: u64 = pieces.iter().map(|p| self.lengths.piece_length(*p) as u64).sum();
         let wanted = start..start + size;
@@ -225,7 +223,7 @@ impl TorrentStateLive {
         }
         let mut chunks = chunks.into_iter().peekable();
         let mut buf = BytesMut::new();
-        for f in files.iter() {
+        for (f, details) in files.iter().zip(self.metadata.info.iter_file_details()) {
             let part: Range<u64> = wanted.start.max(f.offset_in_torrent)
                 ..wanted.end.min(f.offset_in_torrent + f.len);
             if part.is_empty() {
@@ -235,7 +233,7 @@ impl TorrentStateLive {
             let mut response = None;
             if !f.attrs.padding {
                 let from = part.start - f.offset_in_torrent;
-                let url = file_url(&seed.url, &name, files.len() == 1, f).context("bad address")?;
+                let url = file_url(&seed.url, &name, files.len() == 1, &details.filename.to_vec()).context("bad address")?;
                 let request = client
                     .get(url)
                     .header("Range", format!("bytes={from}-{}", from + left - 1))
@@ -301,19 +299,14 @@ mod tests {
 
     #[test]
     fn addresses_and_lists() {
-        let file = |name: &str| FileInfo {
-            relative_filename: name.into(),
-            offset_in_torrent: 0,
-            piece_range: 0..1,
-            attrs: Default::default(),
-            len: 1,
-        };
+        let file = |name: &str| -> Vec<String> { name.split('/').map(Into::into).collect() };
         let url = |base: &str, single, f: &str| {
             file_url(&base.parse().unwrap(), "My Files", single, &file(f)).unwrap().to_string()
         };
         assert_eq!(url("http://a.b/x.iso", true, "y.iso"), "http://a.b/x.iso");
         assert_eq!(url("http://a.b/d/", true, "y #1.iso"), "http://a.b/d/y%20%231.iso");
         assert_eq!(url("http://a.b/d", false, "s/y.iso"), "http://a.b/d/My%20Files/s/y.iso");
+        assert_eq!(url("http://a.b/d/", true, "a: b"), "http://a.b/d/a:%20b");
 
         assert_eq!(web_seeds_in(b"d8:url-list3:abce"), ["abc"]);
         assert_eq!(web_seeds_in(b"d8:url-listl1:a1:bee"), ["a", "b"]);

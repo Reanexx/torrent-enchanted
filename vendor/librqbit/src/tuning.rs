@@ -14,6 +14,9 @@ pub static HASH_NANOS: AtomicU64 = AtomicU64::new(0);
 pub static HASH_BYTES: AtomicU64 = AtomicU64::new(0);
 pub static HASH_FAILS: AtomicU64 = AtomicU64::new(0);
 
+/// Torrents may use web seeds and trackers in the home network. Only for tests.
+pub static LOCAL_ADDRESSES: AtomicBool = AtomicBool::new(false);
+
 /// 0: plain, and once more encrypted if a peer hangs up on that. 1: the other way round.
 /// 2: encrypted connections only, both ways. Incoming encrypted ones are always accepted.
 pub static ENCRYPTION: AtomicU8 = AtomicU8::new(0);

@@ -56,7 +56,7 @@ Set `TE_ENCRYPTION=require` to run the download test over encrypted connections.
 | `src-tauri/src/natpmp.rs` | Opening the port with NAT-PMP |
 | `ui/` | The interface: plain HTML, CSS and JS |
 | `dev/` | Browser preview with fake torrents |
-| `vendor/` | Changed copies of two rqbit libraries, see below |
+| `vendor/` | Changed copies of three rqbit libraries, see below |
 
 ## Contributing
 
@@ -68,6 +68,6 @@ Known gaps: no BitTorrent v2-only torrents, no control from a phone, no macOS ve
 
 [Apache License 2.0](LICENSE).
 
-`vendor/librqbit` and `vendor/tracker-comms` are librqbit 9.1.0 and librqbit-tracker-comms 9.1.0 by Igor Katson and the rqbit contributors, also under Apache 2.0. Changed here: rarest-first piece picking and file priorities (`piece_tracker.rs`), encryption (`mse.rs`), web seeds (`web_seed.rs`), run-time switches and counters (`tuning.rs`), tracker status (`status.rs`), and the code that connects them.
+`vendor/librqbit`, `vendor/tracker-comms` and `vendor/core` are librqbit, librqbit-tracker-comms and librqbit-core 9.1.0 by Igor Katson and the rqbit contributors, also under Apache 2.0. Changed here: rarest-first piece picking and file priorities (`piece_tracker.rs`), encryption (`mse.rs`), web seeds (`web_seed.rs`), run-time switches and counters (`tuning.rs`), tracker status (`status.rs`), safe file names and size checks (`core/src/torrent_metainfo.rs`), keeping torrents out of the home network (`net_guard.rs`), and the code that connects them.
 
 Only download and share what you have the right to.

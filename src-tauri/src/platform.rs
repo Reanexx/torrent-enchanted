@@ -26,21 +26,27 @@ mod system {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+    /// A program of Windows itself. By name alone, one put next to the app would run instead.
+    fn windows(program: &str) -> PathBuf {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        PathBuf::from(root).join(program)
+    }
+
     /// Opens a file, folder or web page with the program the user chose for it.
     pub fn open(what: impl AsRef<OsStr>) -> Result<(), String> {
-        spawn(Command::new("explorer.exe").arg(what))
+        spawn(Command::new(windows("explorer.exe")).arg(what))
     }
 
     /// Shows a file selected in its folder.
     pub fn reveal(file: &Path) -> Result<(), String> {
         // Windows file names can't contain quotes, so this can't be broken out of.
-        spawn(Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", file.display())))
+        spawn(Command::new(windows("explorer.exe")).raw_arg(format!("/select,\"{}\"", file.display())))
     }
 
     /// The user's own Run key: no admin rights, and only for this Windows account.
     pub fn start_at_login(on: bool) -> Result<(), String> {
         let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-        let mut reg = Command::new("reg.exe");
+        let mut reg = Command::new(windows(r"System32\reg.exe"));
         reg.creation_flags(CREATE_NO_WINDOW);
         if on {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -60,12 +66,12 @@ mod system {
 
     /// Turns the PC off in a minute.
     pub fn shut_down(note: &str) -> Result<(), String> {
-        let mut c = Command::new("shutdown.exe");
+        let mut c = Command::new(windows(r"System32\shutdown.exe"));
         spawn(c.args(["/s", "/t", "60", "/c", note]).creation_flags(CREATE_NO_WINDOW))
     }
 
     pub fn cancel_shut_down() -> Result<(), String> {
-        spawn(Command::new("shutdown.exe").arg("/a").creation_flags(CREATE_NO_WINDOW))
+        spawn(Command::new(windows(r"System32\shutdown.exe")).arg("/a").creation_flags(CREATE_NO_WINDOW))
     }
 
     /// Minutes after midnight, local time.

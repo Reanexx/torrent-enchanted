@@ -1,6 +1,6 @@
 [package]
 name = "torrent-enchanted"
-version = "0.2.0"
+version = "0.2.1"
 description = "A fast, quiet torrent app"
 authors = ["Reanexx"]
 edition = "2024"
@@ -43,6 +43,7 @@ tempfile = "3"
 
 # Our copies: see README.md for what they add.
 [patch.crates-io]
+librqbit-core = { path = "../vendor/core" }
 librqbit = { path = "../vendor/librqbit" }
 librqbit-tracker-comms = { path = "../vendor/tracker-comms" }
 

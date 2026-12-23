@@ -600,40 +600,8 @@ fn limits(s: &Settings, time: u16) -> LimitsConfig {
 
 /// Labels become folder names here, so nothing in them may lead out of `save_dir`.
 fn label_folder(label: &str) -> Option<String> {
-    let clean: String = label
-        .chars()
-        .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
-        .collect();
-    let clean = clean.trim_matches([' ', '.']);
-    let base = clean.split('.').next().unwrap_or_default().trim_end().to_uppercase();
-    let reserved = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (base.len() == 4
-            && (base.starts_with("COM") || base.starts_with("LPT"))
-            && base.ends_with(|c: char| c.is_ascii_digit()));
-    match clean {
-        "" => None,
-        c if reserved => Some(format!("_{c}")),
-        c => Some(c.to_owned()),
-    }
-}
-
-/// Web seeds the app may ask: a torrent must not make it poke at the home network.
-fn web_seed_url(s: &str) -> Option<Url> {
-    let url = Url::parse(s.trim()).ok()?;
-    let public = match url.host()? {
-        // shortcut: a public name that points to a private address gets through; resolve first
-        // if that ever matters.
-        url::Host::Domain(d) => d != "localhost" && !d.ends_with(".localhost"),
-        url::Host::Ipv4(ip) => {
-            !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified())
-        }
-        url::Host::Ipv6(ip) => {
-            let mapped = ip.to_ipv4_mapped().is_some();
-            let local = matches!(ip.segments()[0] & 0xffc0, 0xfe80 | 0xfc00..=0xfdc0);
-            !(mapped || local || ip.is_loopback() || ip.is_unspecified())
-        }
-    };
-    (matches!(url.scheme(), "http" | "https") && (public || cfg!(test))).then_some(url)
+    let clean = label.trim_matches([' ', '.']);
+    (!clean.is_empty()).then(|| librqbit_core::torrent_metainfo::safe_name(clean))
 }
 
 /// The engine's state plus what only this app knows: a stopped seed or a queued download.
@@ -1774,7 +1742,7 @@ fn web_seeds(t: &ManagedTorrent, meta: &Meta) -> Vec<Url> {
         .unwrap_or_default();
     list.extend(meta.web_seeds.iter().cloned());
     list.dedup();
-    list.iter().filter_map(|s| web_seed_url(s)).collect()
+    list.iter().filter_map(|s| Url::parse(s.trim()).ok()).filter(librqbit::may_ask).collect()
 }
 
 /// The watched folder every 5 seconds, feeds every 15 minutes and right after a change.
@@ -2016,6 +1984,7 @@ mod tests {
 
         assert_eq!(label_folder("Linux").unwrap(), "Linux");
         assert_eq!(label_folder(r"..\..\Windows").unwrap(), "_.._Windows");
+        #[cfg(windows)]
         assert_eq!(label_folder("con.txt").unwrap(), "_con.txt");
         assert_eq!((label_folder(".."), label_folder("  ")), (None, None));
 
@@ -2209,6 +2178,7 @@ mod tests {
     async fn web_seed_watching_and_file_priority() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let dir = tempfile::tempdir().unwrap();
+        tuning::LOCAL_ADDRESSES.store(true, Relaxed);
         let dirs = |n: &str| dir.path().join(n);
         std::fs::create_dir_all(dirs("web/show")).unwrap();
         let bytes = |seed: u32, len: u32| -> Vec<u8> {
@@ -2277,6 +2247,60 @@ mod tests {
         assert!(matches!(told.recv().await, Some(Event::Finished(_))));
         assert!(matches!(told.recv().await, Some(Event::ShutDown)));
         assert!(e.set_shutdown(false));
+        e.stop().await;
+    }
+
+    /// Torrents made to break out of the folder or to crash the app.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn hostile_torrents() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("e")).unwrap();
+        let state = r#"{"settings":{"port":0,"add_paused":true}}"#;
+        std::fs::write(dir.path().join("e/state.json"), state).unwrap();
+        let e = Engine::start(dir.path().join("e"), dir.path().join("out")).await.unwrap();
+        let text = |s: &str| format!("{}:{s}", s.len());
+        let torrent = |name: &str, path: &[&str], len: u64, piece: u64, hashes: usize| {
+            let path: String = path.iter().map(|p| text(p)).collect();
+            let files = format!("ld6:lengthi{len}e4:pathl{path}eed6:lengthi1e4:pathl5:othereee");
+            let pieces = text(&"h".repeat(20 * hashes));
+            format!("d4:infod5:files{files}4:name{}12:piece lengthi{piece}e6:pieces{pieces}ee", text(name))
+        };
+        let add = async |bytes: String| {
+            let file = dir.path().join("t.torrent");
+            std::fs::write(&file, bytes).unwrap();
+            e.add(file.to_str().unwrap(), dir.path().join("out"), String::new(), false).await
+        };
+        for (i, bad) in ["C:", "c:evil.bin", "D:", "a:stream", "NUL", "com1.txt", "x\u{1b}\n", " . ", "...", "ok. "].iter().enumerate() {
+            let name = format!("evil-name-test-{i}.bin");
+            let id = add(torrent(&format!("t{i}"), &[bad, &name], 9, 16384, 1)).await.unwrap();
+            let files = e.details(&id).unwrap().files;
+            let folder = e.location(&id).unwrap();
+            assert!(folder.starts_with(dir.path().join("out")), "{folder:?}");
+            wait_for(&e, &id, "paused").await;
+            assert!(!Path::new(&name).exists(), "{bad:?} wrote outside the folder: {files:?}", files = files[0].name);
+            let mut inside = std::fs::read_dir(&folder).unwrap().flatten().filter(|f| f.path().is_dir());
+            assert!(inside.any(|f| f.path().join(&name).is_file()), "{bad:?} isn't in {folder:?}");
+        }
+        for name in ["C:", "C:evil", "..", "NUL", "a:b", "..\\up", "/etc"] {
+            if let Ok(id) = add(torrent(name, &[&format!("n{}", name.len()), "f"], 9, 16384, 1)).await {
+                let folder = e.location(&id).unwrap();
+                assert!(folder.starts_with(dir.path().join("out")) && !folder.ends_with(".."), "{name:?}: {folder:?}");
+                e.remove(&id, true).await.unwrap();
+            }
+        }
+        let bad = [
+            torrent("zero", &["a"], 9, 0, 1),
+            torrent("huge", &["a"], 9, u32::MAX as u64, 1),
+            torrent("overflow", &["a"], u64::MAX, 16384, 1),
+            torrent("few", &["a"], 1 << 20, 16384, 1),
+            torrent("none", &["a"], 9, 16384, 0),
+            "d4:infod6:lengthi-5e4:name1:a12:piece lengthi16384e6:pieces0:ee".into(),
+            "l".repeat(100_000),
+            "99999999999999999999:x".into(),
+        ];
+        for t in bad {
+            assert!(add(t.clone()).await.is_err(), "{}", t.escape_debug().to_string().get(..80).unwrap_or(&t));
+        }
         e.stop().await;
     }
 
