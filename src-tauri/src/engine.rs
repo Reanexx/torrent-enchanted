@@ -2448,7 +2448,7 @@ mod tests {
         b.clear_scans();
         found(&zip).await;
         b.delete_finding(&id, &zip).await.unwrap();
-        wait_for(&b, &id, "paused").await; // checked again after a file is deleted
+        b.get(&id).unwrap().wait_until_initialized().await.unwrap(); // checked again after a file is deleted
         b.resume(&id).await.unwrap();
         wait_for(&b, &id, "seeding").await;
         assert!(whole(&film) && std::fs::read(&zip).map_or(true, |d| d != vec![9; 100_000]));
